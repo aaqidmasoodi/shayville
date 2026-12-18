@@ -1,0 +1,27 @@
+{
+  "name": "shayville",
+  "private": true,
+  "description": "A browser-based multiplayer life sim set in Abbasid Baghdad, ~800 AD.",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@11.2.2",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @shayville/client dev",
+    "build": "pnpm -r build",
+    "preview": "pnpm --filter @shayville/client preview",
+    "check": "biome check .",
+    "check:fix": "biome check --write .",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "test:e2e": "pnpm --filter @shayville/client test:e2e",
+    "verify": "pnpm check && pnpm typecheck && pnpm test && pnpm build",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "husky": "^9.1.7"
+  }
+}
