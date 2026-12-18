@@ -338,7 +338,8 @@ export async function loadModels(assets: Assets, renderer: THREE.WebGLRenderer) 
       round: true,
       bob: true,
     }),
-    wood: surfaceMaterial(tinted, { detail: details.wood, strength: 0.75, bob: true }),
+    // Both sides: you look down into a hull as well as at it.
+    wood: surfaceMaterial(twoSided, { detail: details.wood, strength: 0.75, bob: true }),
   };
   const BOATS = new Set<string>(["quffa", "skiff"]);
 
