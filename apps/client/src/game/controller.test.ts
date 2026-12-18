@@ -27,9 +27,37 @@ describe("stepPlayer", () => {
   });
   it("keeps facing what it pulls while stepping back", () => {
     let s = start;
-    for (let i = 0; i < 120; i++) s = stepPlayer(s, { x: 0, z: 1 }, 1, 0, [], 1 / 60, 0);
+    for (let i = 0; i < 120; i++)
+      s = stepPlayer(s, { x: 0, z: 1 }, 1, 0, [], 1 / 60, { turn: 2, facing: 0 });
     expect(s.vz).toBeCloseTo(-1, 2);
     expect(s.heading).toBeCloseTo(0, 5);
+  });
+  it("turns about with weight: no snap, and no sliding sideways on the way", () => {
+    let s = { ...simulate(2, false), heading: Math.PI };
+    let widest = 0;
+    let frames = 0;
+    let turned = 0;
+    while (Math.abs(angleDelta(s.heading, 0)) > 0.1 && frames < 300) {
+      const next = stepPlayer(s, { x: 0, z: -1 }, WALK_SPEED, 0, [], 1 / 60);
+      widest = Math.max(widest, Math.abs(angleDelta(s.heading, next.heading)) * 60);
+      turned += angleDelta(s.heading, next.heading);
+      s = next;
+      frames++;
+      const speed = Math.hypot(s.vx, s.vz);
+      const sideways = s.vx * Math.cos(s.heading) - s.vz * Math.sin(s.heading);
+      if (frames > 25 && speed > 0.3) expect(Math.abs(sideways) / speed).toBeLessThan(0.45);
+    }
+    expect(widest).toBeLessThanOrEqual(4.001);
+    expect(Math.abs(turned)).toBeGreaterThan(3);
+    expect(frames / 60).toBeGreaterThan(0.7);
+    expect(frames / 60).toBeLessThan(1.5);
+  });
+  it("backs away when lying down instead of turning right round", () => {
+    let s = { ...start, heading: Math.PI };
+    for (let i = 0; i < 120; i++)
+      s = stepPlayer(s, { x: 0, z: -1 }, 0.45, 0, [], 1 / 60, { turn: 1.15, backsUp: true });
+    expect(angleDelta(s.heading, Math.PI)).toBeCloseTo(0, 5);
+    expect(s.vz).toBeGreaterThan(0.3);
   });
   it("stops dead at a wall", () => {
     const wall = { minX: -5, maxX: 5, minY: 0, maxY: 3, minZ: -4, maxZ: -3 };

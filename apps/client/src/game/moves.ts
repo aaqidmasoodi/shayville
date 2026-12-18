@@ -3,7 +3,9 @@ import { isRunning, type MoveIntent, moveIntentFromKeys } from "./input";
 import {
   type Body,
   changeStance,
+  isHeld,
   jump,
+  leap,
   paceOf,
   type Stance,
   type StanceKey,
@@ -29,6 +31,10 @@ export interface Motion {
   slope: number;
   /** Nose down, in radians, while diving. */
   pitch: number;
+  /** Metres a second up or down a tree. */
+  climbing: number;
+  /** How far through a stroke of the paddle she is, 0 to 1. */
+  stroke: number;
 }
 
 /**
@@ -49,6 +55,17 @@ export function createMoves(held: ReadonlySet<string>, roomFor: (height: number)
     place(y: number) {
       body = standing(y);
     },
+    /** Let down into deep water from here, rather than dropped in. */
+    lower(y: number) {
+      body = { ...standing(y), stance: "swim", breath: body.breath };
+    },
+    /** Something else carries her from now on, until she's put down again or leaps. */
+    hold(stance: "climb" | "row", y: number) {
+      body = { ...standing(y), stance, breath: body.breath };
+    },
+    leap() {
+      body = leap(body);
+    },
     sit() {
       body = { ...body, stance: "sit" };
     },
@@ -56,7 +73,7 @@ export function createMoves(held: ReadonlySet<string>, roomFor: (height: number)
     press(code: string, isBusy = false): boolean {
       const key = KEYS[code];
       // In water these are held, to go up and down.
-      if (body.stance === "swim") return code === "Space" || Boolean(key);
+      if (body.stance === "swim" || isHeld(body.stance)) return code === "Space" || Boolean(key);
       if (code === "Space") {
         if (body.stance !== "stand") change("up");
         else if (!isBusy) body = jump(body);
@@ -75,6 +92,7 @@ export function createMoves(held: ReadonlySet<string>, roomFor: (height: number)
     /** One fixed step. Trying to walk while sitting gets her up first. */
     step(floor: number, dt: number, waters?: Waters): { intent: MoveIntent; pace: number } {
       const before = body;
+      if (isHeld(body.stance)) return { intent: moveIntentFromKeys(held), pace: 0 };
       if (waters && body.stance === "swim")
         body = stepSwim(body, waters, Number(held.has("Space")) - Number(held.has("KeyC")), dt);
       else {
@@ -93,7 +111,8 @@ export function createMoves(held: ReadonlySet<string>, roomFor: (height: number)
     },
     /** How she's moving now. Reading it uses up the landing. */
     motion(state: PlayerState, extra: Partial<Motion> = {}): Motion {
-      const isSteady = body.stance !== "lie" && body.stance !== "swim" && !body.isAloft;
+      const isUpright = ["stand", "crouch", "sit"].includes(body.stance);
+      const isSteady = isUpright && !body.isAloft;
       const lean = isSteady ? Number(held.has("KeyE")) - Number(held.has("KeyQ")) : 0;
       const isSlow = Math.hypot(state.vx, state.vz) < 2.2;
       const landed = impact;
@@ -107,6 +126,8 @@ export function createMoves(held: ReadonlySet<string>, roomFor: (height: number)
         grip: undefined,
         slope: 0,
         pitch: 0,
+        climbing: 0,
+        stroke: 0,
         ...extra,
       };
     },

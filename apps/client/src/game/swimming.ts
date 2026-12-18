@@ -28,10 +28,17 @@ export function enterWater(b: Body, w: Waters): Body {
   return isIn ? { ...b, stance: "swim", isAloft: false, impact: 0 } : b;
 }
 
+/**
+ * Higher than this above her place in the water, it has dropped away beneath her: over a
+ * waterfall. Anything less, as when slipping in off a boat, she is let down gently.
+ */
+const BRINK = 1.5;
+
 /** One fixed step in deep water. `climb`: 1 up, -1 down, 0 neither. */
 export function stepSwim(b: Body, w: Waters, climb: number, dt: number): Body {
   if (w.level - w.bed < STAND_DEPTH) return { ...standing(w.bed), breath: b.breath };
   const top = w.level - FLOAT;
+  if (b.y > top + BRINK) return { ...standing(b.y), isAloft: true, breath: b.breath };
   const under = isUnder(b, w.level);
   const breath = Math.min(1, Math.max(0, b.breath + (under ? -dt / BREATH_SECONDS : dt / 4)));
   // Out of breath she makes for the surface, and can't dive again until she has some back.

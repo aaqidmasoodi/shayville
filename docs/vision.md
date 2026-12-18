@@ -28,6 +28,15 @@ but they shouldn't be presented as historical fact.
   competitions and announcements, and picks the Merchant of the Week. She is not a
   romance reward.
 
+## The player's body (core identity)
+
+- **A whole body under the clothes.** She is modelled complete, with a loose linen shift
+  and drawers beneath everything. Each garment is a separate piece, so a wardrobe can
+  change outfits (a camouflage suit, work clothes, armour). New outfits are added in
+  `src/game/wardrobe.ts`, their pieces in `art/character.py`.
+- **She never snaps round.** In every stance a turn has weight: a limited rate, feet or
+  elbows stepping round, the head leading. Anything new that moves her must keep to this.
+
 ## Known hard problems (deliberately deferred)
 
 - **The empty world.** A persistent MMO with few players feels dead. Plan on

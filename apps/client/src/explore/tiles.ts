@@ -23,6 +23,10 @@ export interface GroundTile {
     position: Float32Array;
     depth: Float32Array;
     current: Float32Array;
+    /** How broken the water is, how steeply it falls, and metres across from mid-river. */
+    rush: Float32Array;
+    /** Where spray hangs below a fall: x, y, z and strength. */
+    spray: Float32Array;
     index: Uint16Array;
   };
 }
@@ -67,6 +71,7 @@ const STONE: Partial<Record<Land, string>> = {
   peaks: "#877b70",
   cedar: "#857560",
 };
+const WET_STONE = linear("#7b6a55");
 const CROPS = ["#a3935e", "#6c7548", "#85694e", "#7c8050"].map(linear);
 const DITCH = linear("#5d5b42");
 const TRACK = linear("#c4a577");
@@ -122,6 +127,12 @@ function look(seed: number, g: Surface, x: number, z: number, steep: number, ste
     const band =
       g.land === "canyon" ? 1 + 0.3 * noise(seed + 64, g.height / 2.6, x / 900 + z / 700) : 1;
     color = mixRgb(color, scaled(bare, band), k);
+    mix = mix.map((v, i) => v * (1 - k) + (i === 2 ? k : 0));
+  }
+  if (g.rocky) {
+    const k = ramp(0.08, 0.5, g.rocky) * (0.3 + 0.7 * ramp(0.25, 0.75, steep));
+    const beds = 1 + 0.22 * noise(seed + 64, g.height / 1.7, x / 60 + z / 45);
+    color = mixRgb(color, scaled(WET_STONE, beds), k);
     mix = mix.map((v, i) => v * (1 - k) + (i === 2 ? k : 0));
   }
   if (g.path > 0) {
@@ -261,6 +272,8 @@ function waterOn(at: (i: number, j: number) => Surface, step: number, N: number)
   const position = new Float32Array(N * N * 3);
   const depth = new Float32Array(N * N);
   const current = new Float32Array(N * N * 2);
+  const rush = new Float32Array(N * N * 3);
+  const spray: number[] = [];
   const index: number[] = [];
   const wet = (s: Surface) => s.height < s.waterLevel;
   for (let j = 0; j < N; j++)
@@ -274,6 +287,19 @@ function waterOn(at: (i: number, j: number) => Surface, step: number, N: number)
         (c) => c.current,
       );
       current.set(flow?.current ?? [0, 0], o * 2);
+      // Dry points take their neighbours' word for the level, or banks would look like falls.
+      const levelAt = (a: number, b: number) => {
+        const c = at(a, b);
+        return wet(c) ? c.waterLevel : s.waterLevel;
+      };
+      const steep =
+        Math.hypot(levelAt(i + 1, j) - levelAt(i - 1, j), levelAt(i, j + 1) - levelAt(i, j - 1)) /
+        (2 * step);
+      const broken = Math.max(s.rush ?? 0, 0.75 * ramp(0.05, 0.22, steep));
+      rush.set([broken, steep, s.across ?? 0], o * 3);
+      const isFoot = wet(s) && (s.rush ?? 0) > 0.55 && steep < 0.5 && i < N - 1 && j < N - 1;
+      if (isFoot && (i * 7 + j * 13) % Math.max(1, Math.round(9 / step ** 2)) === 0)
+        spray.push(i * step, s.waterLevel, j * step, s.rush ?? 0);
       if (i === N - 1 || j === N - 1) continue;
       const corners = [s, at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)];
       if (!corners.some(wet)) continue;
@@ -285,7 +311,14 @@ function waterOn(at: (i: number, j: number) => Surface, step: number, N: number)
       }
       index.push(o, o + N, o + N + 1, o, o + N + 1, o + 1);
     }
-  return { position, depth, current, index: new Uint16Array(index) };
+  return {
+    position,
+    depth,
+    current,
+    rush,
+    spray: new Float32Array(spray),
+    index: new Uint16Array(index),
+  };
 }
 
 /** Everything standing in a 256 m square. */

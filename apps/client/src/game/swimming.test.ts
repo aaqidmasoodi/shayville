@@ -46,6 +46,11 @@ describe("swimming", () => {
     expect(deepest).toBeLessThan(10 - FLOAT - 0.5);
     expect(swimFor(14, 0, b).y).toBeCloseTo(10 - FLOAT, 1);
   });
+  it("drops her over a waterfall when the water falls away", () => {
+    const b = stepSwim(swimFor(2, 0), { level: 2, bed: -4, current: [0, 0] }, 0, DT);
+    expect(b.isAloft).toBe(true);
+    expect(b.y).toBeCloseTo(10 - FLOAT, 1);
+  });
   it("puts her back on her feet in the shallows", () => {
     const b = stepSwim(swimFor(1, 0), { ...lake, bed: 9.2 }, 0, DT);
     expect(b.stance).toBe("stand");

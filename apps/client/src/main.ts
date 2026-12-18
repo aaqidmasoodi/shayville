@@ -1,10 +1,10 @@
 import * as THREE from "three";
 import { type PlayerState, stepPlayer } from "./game/controller";
-import { trackHeldKeys } from "./game/input";
+import { isRunning, trackHeldKeys } from "./game/input";
 import { createFixedStepper } from "./game/loop";
 import { moodAt } from "./game/mood";
 import { createMoves } from "./game/moves";
-import { EYE_HEIGHT } from "./game/stance";
+import { EYE_HEIGHT, turnOf } from "./game/stance";
 import { createHud } from "./hud";
 import { loadAssets } from "./render/assets";
 import { createFollowCamera } from "./render/followCamera";
@@ -113,7 +113,10 @@ renderer.setAnimationLoop((now: number) => {
     previous = state;
     footBefore = moves.body.y;
     const { intent, pace } = moves.step(0, STEP);
-    state = stepPlayer(state, intent, pace, follow.yaw, walkColliders, STEP);
+    state = stepPlayer(state, intent, pace, follow.yaw, walkColliders, STEP, {
+      turn: turnOf(moves.body.stance, isRunning(held)),
+      backsUp: moves.body.stance === "lie",
+    });
   }
   // Draw between the last two simulation steps so motion is smooth at any refresh rate.
   const a = stepper.alpha;

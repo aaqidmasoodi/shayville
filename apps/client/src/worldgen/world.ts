@@ -125,6 +125,12 @@ const GROWTH: Partial<Record<Land, readonly (readonly [PieceName, number, number
     ["thorn", 0.1, 0.8, 1.5],
   ],
 };
+/** Fallen blocks at a waterfall, and what finds a foothold in the spray. */
+const GORGE: readonly (readonly [PieceName, number, number, number])[] = [
+  ["boulder", 0.3, 0.6, 2.1],
+  ["slab", 0.16, 0.6, 1.8],
+  ["shrub", 0.2, 0.6, 1.3],
+];
 const GROWTH_CELL = 7;
 /** Trees won't stand on ground steeper than this; rocks will. */
 const ROOTED_SLOPE = 0.75;
@@ -379,7 +385,10 @@ export function createWorld(seed: number) {
         const x = (i + 0.2 + 0.6 * random(s, i, j)) * GROWTH_CELL;
         const z = (j + 0.2 + 0.6 * random(s + 1, i, j)) * GROWTH_CELL;
         const g = surfaceAt(x, z);
-        const growth = GROWTH[g.land];
+        // In the river itself only rocks, and only near its edge.
+        const isShallow = g.waterLevel - g.height < 1.7;
+        const isGorge = (g.rocky ?? 0) > 0.3 && (!isWater(g.land) || isShallow);
+        const growth = isGorge ? GORGE : GROWTH[g.land];
         if (!growth || g.path > 0.05) continue;
         let pick = random(s + 2, i, j);
         // Woods thin out into glades instead of being one even carpet.
@@ -391,6 +400,7 @@ export function createWorld(seed: number) {
         });
         if (!chosen) continue;
         const [kind, , small, large] = chosen;
+        if (isWater(g.land) && !ROCKS.has(kind)) continue;
         const p = { x, z };
         if (Math.sqrt(x * x + z * z) < 70) continue;
         if (placesNear(x, z).some((q) => !isNatural(q) && gap(q, p) < q.radius + 4)) continue;

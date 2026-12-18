@@ -120,6 +120,11 @@ interface SurfaceOptions {
   bob?: boolean;
   /** Can get wet: how high up the body, in metres, and how wet. */
   soak?: { value: THREE.Vector2 };
+  /**
+   * Worn beneath something: drawn as if this many metres further off, so that it shows through
+   * an open hem but a bent knee never pokes through the cloth.
+   */
+  beneath?: { value: number };
   /** Lamplit from inside: glows by this much, in some houses more than others. */
   glow?: { value: number };
   /** Foliage: lit by its crown's shape from either side, and moved by the wind. */
@@ -139,6 +144,7 @@ export function surfaceMaterial(
     sway = false,
     bob = false,
     soak,
+    beneath,
     leaf = false,
     fade,
     glow,
@@ -158,6 +164,7 @@ export function surfaceMaterial(
     sway && "SWAY",
     bob && "BOB",
     soak && air.isOpen && "SOAK",
+    beneath && "BENEATH",
     leaf && "LEAF",
     glow && "GLOW",
     fade && `FADE vec2(${fade[0].toFixed(1)}, ${fade[1].toFixed(1)})`,
@@ -176,6 +183,7 @@ export function surfaceMaterial(
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, surface, detailUniforms, glow && { uGlow: glow });
     if (soak) shader.uniforms.uSoak = soak;
+    if (beneath) shader.uniforms.uBeneath = beneath;
     addAir(shader, "vSurfacePos");
     addFirelight(shader, "vSurfacePos", "normalize(vSurfaceNormal)");
     addWeather(shader, "vSurfacePos", "vSurfaceNormal", "#include <normal_fragment_maps>");
@@ -195,6 +203,9 @@ export function surfaceMaterial(
         #endif
         #ifdef SOAK
           varying float vTall;
+        #endif
+        #ifdef BENEATH
+          uniform float uBeneath;
         #endif
         #ifdef SWAY
           attribute float sway;
@@ -237,6 +248,14 @@ export function surfaceMaterial(
       .replace(
         "#include <project_vertex>",
         `#include <project_vertex>
+        #ifdef BENEATH
+        {
+          // Least at the ankles, which are out in the open and close to the ground.
+          float far = uBeneath * smoothstep(0.12, 0.34, position.y);
+          vec4 behind = projectionMatrix * vec4(mvPosition.xyz + normalize(mvPosition.xyz) * far, 1.0);
+          gl_Position.z = behind.z / behind.w * gl_Position.w;
+        }
+        #endif
         vHome = 1.0;
         #if defined(USE_INSTANCING) && defined(GLOW)
           vHome = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453);

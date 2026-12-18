@@ -155,13 +155,15 @@ export function createPlanner(seed: number, terrain: Terrain) {
   function survey(x: number, z: number, radius: number, lands: readonly Land[], steep = 0.25) {
     const middle = terrain.at(x, z);
     if (!lands.includes(middle.land)) return undefined;
+    // Brooks are narrow enough to slip between the points looked at below.
+    if (terrain.toBed(x, z) < radius * 1.1) return undefined;
     let low = middle.height;
     let high = middle.height;
     let right = 0;
     for (const reach of [0.5, 1, 1.25])
       for (const [dx, dz] of COMPASS) {
         const g = terrain.at(x + dx * radius * reach, z + dz * radius * reach);
-        if (isWater(g.land) || g.land === "wadi") return undefined;
+        if (isWater(g.land) || g.land === "wadi" || g.rocky) return undefined;
         if (lands.includes(g.land)) right++;
         low = Math.min(low, g.height);
         high = Math.max(high, g.height);
@@ -332,7 +334,9 @@ export function createPlanner(seed: number, terrain: Terrain) {
         x: a.x + (b.x - a.x) * t - ((b.z - a.z) / length) * sway,
         z: a.z + (b.z - a.z) * t + ((b.x - a.x) / length) * sway,
       };
-      const { land } = terrain.at(p.x, p.z);
+      const { land, rocky } = terrain.at(p.x, p.z);
+      // Nobody builds a bridge or a road by a waterfall.
+      if (rocky) return undefined;
       if (land === "sea" || land === "lake" || land === "peaks") return undefined;
       if (others.some((o) => o !== a && o !== b && gap(o, p) < o.radius + 10)) return undefined;
       const before = points.at(-1);
@@ -344,7 +348,7 @@ export function createPlanner(seed: number, terrain: Terrain) {
       }
       points.push(p);
     }
-    return bridges.length > 1 || wet ? undefined : { a, b, points, bridges };
+    return bridges.length > 3 || wet ? undefined : { a, b, points, bridges };
   }
 
   const routes = new Map<string, Road | null>();

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { AIR_GLSL, addAir, air } from "../render/atmosphere";
 import { FIRELIGHT_GLSL, firelight } from "../render/fire";
+import { createMist } from "../render/mist";
 import { addFirelight, surface } from "../render/surface";
 import { addWeather, WEATHER_GLSL, weather } from "../render/weather";
 import type { Grower } from "./grower";
@@ -313,6 +314,8 @@ function waterMaterial() {
     vertexShader: `
       attribute float depth;
       attribute vec2 current;
+      attribute vec3 rush;
+      varying vec3 vRush;
       varying float vDepth;
       varying vec2 vCurrent;
       varying vec3 vPos;
@@ -321,6 +324,7 @@ function waterMaterial() {
         vPos = p.xyz;
         vDepth = depth;
         vCurrent = current;
+        vRush = rush;
         gl_Position = projectionMatrix * viewMatrix * p;
       }`,
     fragmentShader: `
@@ -336,6 +340,7 @@ function waterMaterial() {
       ${WEATHER_GLSL}
       varying float vDepth;
       varying vec2 vCurrent;
+      varying vec3 vRush;
       varying vec3 vPos;
       /** Waves carried by the current. Two copies take turns, so neither ever stretches. */
       vec3 carried(vec2 p, vec2 flow, float size, float speed) {
@@ -344,6 +349,13 @@ function waterMaterial() {
         vec3 one = texture2D(uWaves, (p - flow * a * speed) / size).rgb;
         vec3 two = texture2D(uWaves, (p - flow * b * speed) / size + 0.37).rgb;
         return mix(one, two, abs(1.0 - 2.0 * a)) - 0.5;
+      }
+      /** Broad curtains, threads and droplets of a fall, at a place across it and down it. */
+      vec3 threads(float across, float down) {
+        return vec3(
+          texture2D(uWaves, vec2(across / 9.0, down / 34.0)).b,
+          texture2D(uWaves, vec2(across / 2.6 + 0.3, down / 19.0)).b,
+          texture2D(uWaves, vec2(across / 0.9, down / 9.0)).b);
       }
       void main() {
         vec2 p = vPos.xz;
@@ -355,7 +367,9 @@ function waterMaterial() {
         vec3 fine = carried(p - 1.7, flow, 1.5, 4.5);
         float calm = 1.0 / (1.0 + far * 0.012);
         float shallow = smoothstep(0.0, 0.7, vDepth);
-        vec2 slope = (broad.xy * 0.34 + mid.xy * 0.3 * calm + fine.xy * 0.24 * calm * calm) * (0.35 + 0.65 * shallow);
+        float broken = clamp(vRush.x, 0.0, 1.0);
+        float falling = smoothstep(0.35, 0.95, vRush.y);
+        vec2 slope = (1.0 + 1.6 * broken) * (broad.xy * 0.34 + mid.xy * 0.3 * calm + fine.xy * 0.24 * calm * calm) * (0.35 + 0.65 * shallow);
         float stirred = 0.0;
         for (int i = 0; i < ${RINGS}; i++) {
           vec2 to = p - uRings[i].xy;
@@ -414,7 +428,7 @@ function waterMaterial() {
         under = min(under, 1.0);
         vec3 c = mix(body * light * (1.0 - 0.45 * under), sky * (1.0 - 0.5 * under), mirror);
         float glint = max(dot(bounce, uSunDir), 0.0);
-        c += uSun * (pow(glint, 700.0) * 5.0 + pow(glint, 90.0) * 0.1);
+        c += uSun * (pow(glint, 900.0) * 2.4 + pow(glint, 160.0) * 0.05);
         c += firelight(vPos + vec3(0.0, 0.1, 0.0), n) * (0.05 + mirror * 0.5);
         // Foam: a broken line that breathes at the bank, flecks riding the current.
         float lap = 0.16 + 0.07 * sin(uTime * 0.9 + p.x * 0.35 + p.y * 0.21) + 0.22 * (mid.z + broad.z);
@@ -424,6 +438,28 @@ function waterMaterial() {
         foam += smoothstep(0.3, 0.46, mid.z + fine.z * 0.6) * 0.16 * length(vCurrent) * calm;
         foam = clamp(foam + stirred * 0.5 * lace + min(lapping, 1.0) * (0.25 + 0.75 * lace), 0.0, 0.85);
         c = mix(c, light * 0.62, foam);
+        if (broken > 0.01) {
+          // White water: torn foam riding the current, boiling where a fall comes down.
+          vec2 boil = vec2(sin(p.y * 0.9 + uTime * 1.7), cos(p.x * 0.8 - uTime * 1.4)) * 0.3;
+          float torn = carried(p + boil, flow, 5.2, 8.0).z + 0.8 * carried(p - boil, flow, 1.9, 6.0).z
+            + 0.5 * carried(p + boil * 1.5, flow, 0.8, 3.0).z;
+          float white = smoothstep(0.5 - 0.62 * broken, 0.95 - 0.5 * broken, torn + 0.3 * broken)
+            * smoothstep(0.0, 0.35, broken);
+          c = mix(c, light * (0.4 + 0.3 * torn), white);
+          foam = max(foam, white * 0.95);
+        }
+        if (falling > 0.01) {
+          // Falling water: threads dropping faster than the eye follows, glassy at the lip, with
+          // wet rock behind the gaps.
+          vec2 way = normalize(vCurrent + vec2(0.0001, 0.0));
+          vec3 t = threads(vRush.z, vPos.y + uTime * 7.0);
+          float white = smoothstep(0.34, 0.78, t.x * 0.55 + t.y * 0.45 + t.z * 0.25 - 0.1);
+          vec3 out3 = normalize(vec3(way.x * vRush.y, 1.0, way.y * vRush.y));
+          vec3 lit = uSun * (0.06 + 0.26 * max(dot(out3, uSunDir), 0.0)) + uFill;
+          vec3 sheet = mix(vec3(0.05, 0.13, 0.13) + 0.05 * t.z, vec3(0.3 + 0.32 * t.y + 0.22 * t.z), white) * lit;
+          c = mix(c, sheet + sky * 0.05, falling);
+          foam = mix(foam, 0.62 + 0.38 * smoothstep(0.1, 0.6, white + t.y * 0.4), falling);
+        }
         // Clear enough to see the bed near the bank; murky by a man's depth.
         float murk = 1.0 - exp(-max(vDepth, 0.0) * 2.1);
         float solid = max(max(mirror, murk * 0.96), foam) * smoothstep(0.0, 0.05, vDepth);
@@ -450,12 +486,14 @@ export async function createGroundView(
   const index = gridIndex();
   const materials = Array.from({ length: LEVELS }, (_, l) => groundMaterial(l, texture));
   const water = waterMaterial();
+  const mist = createMist(water.uniforms);
   // Built now rather than at the first river; the empty sheet costs nothing to keep.
   const dry = new THREE.BufferGeometry();
   for (const [name, size] of [
     ["position", 3],
     ["depth", 1],
     ["current", 2],
+    ["rush", 3],
   ] as const)
     dry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(3 * size), size));
   const drySheet = new THREE.Mesh(dry, water.material);
@@ -495,6 +533,7 @@ export async function createGroundView(
       w.setAttribute("position", new THREE.BufferAttribute(t.water.position, 3));
       w.setAttribute("depth", new THREE.BufferAttribute(t.water.depth, 1));
       w.setAttribute("current", new THREE.BufferAttribute(t.water.current, 2));
+      w.setAttribute("rush", new THREE.BufferAttribute(t.water.rush, 3));
       w.setIndex(new THREE.BufferAttribute(t.water.index, 1));
       w.boundingSphere = g.boundingSphere;
       sheet = new THREE.Mesh(w, water.material);
@@ -503,6 +542,7 @@ export async function createGroundView(
       sheet.matrixAutoUpdate = false;
       sheet.visible = false;
       sheet.renderOrder = 20;
+      if (t.water.spray.length) sheet.add(mist.over(t.water.spray));
       scene.add(sheet);
     }
     if (level === 0 && isLow) onNear(ground, true);
@@ -606,6 +646,7 @@ export async function createGroundView(
         if (s.water) {
           scene.remove(s.water);
           s.water.geometry.dispose();
+          for (const m of s.water.children) if (m instanceof THREE.Mesh) m.geometry.dispose();
         }
         squares.delete(key);
       }

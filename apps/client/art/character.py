@@ -15,7 +15,7 @@ from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from poses import about, kneel, lie
+from poses import CLIMB, CRAWL, CREEP, PADDLE_FRAMES, ROLL_ROUND, TURN, about, climb, crawl, crawl_round, creep, kneel, lie, paddle, step_round
 
 from bl_ext.user_default.mpfb.services.humanservice import HumanService
 from bl_ext.user_default.mpfb.services.locationservice import LocationService
@@ -30,7 +30,7 @@ MORE_CLIPS = {}
 if SHAY:
     MORE_ANIMATIONS = args[3]
     CLIPS |= {
-        "Crouch_Idle_Loop": "crouch", "Crouch_Fwd_Loop": "creep", "Jump_Loop": "air", "Jump_Land": "land",
+        "Crouch_Idle_Loop": "crouch", "Jump_Loop": "air", "Jump_Land": "land",
         "Sitting_Idle_Loop": "seat", "Push_Loop": "push", "Swim_Idle_Loop": "tread", "Swim_Fwd_Loop": "swim",
     }
     MORE_CLIPS = {"Walk_Carry_Loop": "carry"}
@@ -232,6 +232,15 @@ def along_arm(co):
     """0 at the shoulder, 1 at the wrist."""
     p = Vector((abs(co.x), co.y, co.z))
     return (p - shoulder).dot(arm_axis) / arm_length
+
+
+def by_arm(co, start=0.0, around=0.1):
+    """Really on the arm or hand, and not just level with it, as the hips and legs are."""
+    p = Vector((abs(co.x), co.y, co.z))
+    if along_arm(co) <= start:
+        return False
+    near = min((p - a - (b - a) * max(0.0, min(1.0, (p - a).dot(b - a) / (b - a).length_squared))).length for a, b in ((shoulder, elbow), (elbow, wrist)))
+    return near < around or (p - wrist).length < 0.25 and along_arm(co) > 0.9
 
 
 def shape_torso(bm):
@@ -778,11 +787,14 @@ def necklace():
 
 wrap = long_hair() if SHAY else turban()
 
-# Only skin that can be seen: head and neck, hands.
+# Skin that can be seen in any clothes: head, neck and hands, and forearms up a wide sleeve.
+# The rest of her body is in pieces of its own, shown as her clothes allow, so that skin never
+# pushes through cloth. They meet inside sleeves and shoes and are shaded as one surface.
+BARE_ARM = 0.4
 skin = extract(
     "skin",
     lambda i, c: i in skin_verts
-    and ((c.z > neck.z - (0.085 if SHAY else 0.03) and abs(c.x) < 0.14 and c.z < eye_z + (0.12 if SHAY else 0.085)) or (abs(c.x) > max(shoulder.x, wrist.x - 0.1) and along_arm(c) > 0.86)),
+    and ((c.z > neck.z - (0.085 if SHAY else 0.03) and abs(c.x) < 0.14 and c.z < eye_z + (0.12 if SHAY else 0.085)) or (by_arm(c, BARE_ARM) if SHAY else abs(c.x) > max(shoulder.x, wrist.x - 0.1) and along_arm(c) > 0.86)),
 )
 skins = os.path.join(DATA, "skins", "young_caucasian_female" if SHAY else "middleage_caucasian_male")
 skin_file = next(f for f in sorted(os.listdir(skins)) if "diffuse" in f.lower() and f.lower().endswith((".png", ".jpg")))
@@ -820,7 +832,94 @@ if SHAY:  # A rose tint on the lips, fading out over the ring of faces around th
                         px[at + c] *= 1 + (k - 1) * w
 skin_image.pixels = px
 skin_image.pack()
-skin.data.materials.append(material("skin", roughness=0.6, image=skin_image))
+skin_mat = material("skin", roughness=0.6, image=skin_image)
+skin.data.materials.append(skin_mat)
+
+
+SHORT = 0.22  # How far down her arm the undershirt's sleeves come.
+
+
+def split_off(name, inside):
+    """The faces of her body for which `inside(centre)` holds, as a piece of their own."""
+    o = extract(name, lambda i, c: i in skin_verts)
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if not inside(f.calc_center_median())], context="FACES")
+    bm.to_mesh(o.data)
+    bm.free()
+    o.data.materials.append(skin_mat)
+    return o
+
+
+def linen_piece(name, z0, z1, puff):
+    """Underclothes of plain linen. Loose: the cloth spans hollows and doesn't cling."""
+    o = extract(name, lambda i, c: i in tights and z0 - 0.03 < c.z < z1 + 0.03 and not by_arm(c, 0.34) and abs(c.x) < 0.3)
+
+    def shape(bm):
+        smooth(bm, 30 if name == "drawers" else 5)
+        bm.normal_update()
+        for v in bm.verts:
+            loose = max(0.0, min(1.0, (z1 - v.co.z) / (z1 - z0)))
+            v.co += v.normal * (0.004 + puff * loose + 0.0022 * puff / 0.01 * math.sin(v.co.z * 95 + v.co.x * 40))
+
+    subdivide(o)
+    weld(o, shape)
+    ends = [((0, 0, z0), (0, 0, -1)), ((0, 0, z1), (0, 0, 1))]
+    if name == "top":
+        ends = [ends[0], (NECK_AT - NECKLINE * 0.015, NECKLINE)]
+    for at, way in ends:
+        weld(o, lambda bm: bmesh.ops.bisect_plane(bm, geom=[*bm.verts, *bm.edges, *bm.faces], plane_co=at, plane_no=way, clear_outer=True))
+    if name == "top":
+        # Short sleeves, cut straight.
+        def sleeves(bm):
+            for side in (1, -1):
+                axis = Vector((arm_axis.x * side, arm_axis.y, arm_axis.z))
+                at = Vector((shoulder.x * side, shoulder.y, shoulder.z)) + axis * SHORT * arm_length
+                cut(bm, at, axis, lambda c: c.x * side > shoulder.x + 0.012 and c.z > shoulder.z - 0.16, True)
+
+        weld(o, sleeves)
+    paint(o, lambda co, n: scaled(LINEN, 0.84 + 0.1 * noise.noise(co * 14)))
+    o.data.materials.append(linen_mat)
+    return o
+
+
+if SHAY:
+    # Found again by position once the pieces are cut, so their edges can't be seen.
+    body.data.update()
+    whole = KDTree(len(skin_verts))
+    for i in skin_verts:
+        whole.insert(body.data.vertices[i].co, i)
+    whole.balance()
+    whole_normals = [v.normal.copy() for v in body.data.vertices]
+    visible = {tuple(round(x, 5) for x in f.center) for f in skin.data.polygons}
+    fresh = lambda c: tuple(round(x, 5) for x in c) not in visible
+    sole = ankle - 0.006
+    shoulders = split_off("shoulders", lambda c: fresh(c) and c.z < eye_z - 0.05 and ((c - NECK_AT).dot(NECKLINE) > -0.05 and not by_arm(c) or by_arm(c, SHORT - 0.05)) and along_arm(c) < 0.9)
+    legs = split_off("legs", lambda c: sole < c.z < knee + 0.07 and abs(c.x) < 0.3)
+    feet = split_off("feet", lambda c: c.z <= sole)
+    bpy.data.objects.remove(trousers)  # Her drawers and bare legs take their place.
+    top = linen_piece("top", waist - 0.06, neck.z, 0.006)
+    drawers = linen_piece("drawers", knee - 0.035, waist - 0.03, 0.016)
+    # The lower half of her shift hangs free to just above the knee, gathered by a cord.
+    SHIFT_HEM = knee + 0.1
+    shift = extract("shift", lambda i, c: i in skirt_verts and SHIFT_HEM - 0.03 < c.z < waist + 0.07)
+
+    def shape_shift(bm):
+        smooth(bm, 5)
+        for v in bm.verts:
+            t = max(0.0, min(1.0, (waist - v.co.z) / (waist - SHIFT_HEM)))
+            a = math.atan2(v.co.x, -v.co.y)
+            v.co += Vector((v.co.x, v.co.y, 0)).normalized() * (0.011 + 0.03 * t + 0.011 * t**0.8 * (math.sin(a * 11) + 0.4 * math.sin(a * 19 + 0.7)))
+
+    subdivide(shift)
+    weld(shift, shape_shift)
+    weld(shift, lambda bm: cut(bm, Vector((0, 0, SHIFT_HEM)), Vector((0, 0, -1)), drop_beyond=True))
+    blend_skirt_weights(shift)
+    paint(shift, lambda co, n: scaled(LINEN, (0.72 if co.z < SHIFT_HEM + 0.012 else 0.84) + 0.1 * noise.noise(co * 14)))
+    shift.data.materials.append(linen_mat)
+    girth = outline((top, shift), waist + 0.045, waist + 0.075)
+    cord = ring_profile("cord", waist + 0.06, lambda a: girth(a) - 0.011, 0.034, 2, 0.2, {"spine_01": 0.6, "pelvis": 0.4}, lambda co, n: scaled(LINEN, 0.66))
+    cord.data.materials.append(linen_mat)
 
 
 def flat_color(o, name, color, roughness):
@@ -1028,13 +1127,17 @@ def finery():
 
 
 # --- Join, and drop anything the runtime doesn't need -------------------------
-parts = [skin, eyes, brows, *([necklace(), fringe, *finery()] if SHAY else [beard]), hair, wrap, torso, skirt, sash, trousers, shoes]
+jewels = finery() if SHAY else []
+parts = [skin, eyes, brows, *([necklace(), fringe, *jewels] if SHAY else [beard]), hair, wrap, torso, skirt, sash, *([shoulders, legs, feet, top, shift, cord, drawers] if SHAY else [trousers]), shoes]
+# What can be put on and taken off, and the skin that shows without it. The game shows these by
+# name (src/game/wardrobe.ts); everything else is always there.
+PIECES = {"wear_dress": [torso, skirt, sash, *jewels[2:]], "wear_shift": [top, shift, cord], "wear_drawers": [drawers], "wear_shoes": [shoes], "skin_shoulders": [shoulders], "skin_legs": [legs], "skin_feet": [feet]} if SHAY else {}
 bones = {b.name for b in rig.data.bones}
 eyes.name, brows.name = "eyes", "brows"
 # Share of triangles kept. Folds and strands are over-sampled while being sculpted.
 KEEP = {"skin": 0.5, "eyes": 0.35, "beard": 0.09, "turban": 0.4, "torso": 0.6, "skirt": 0.7, "shoes": 0.35}
 if SHAY:
-    KEEP |= {"skin": 0.9, "locks": 0.55}
+    KEEP |= {"skin": 1.0, "locks": 0.55}
 for o in parts:
     o.parent = rig
     for m in list(o.modifiers):
@@ -1070,16 +1173,39 @@ for o in parts:
     print("PART", o.name, len(o.data.vertices), len(o.data.polygons))
 bpy.data.objects.remove(body)
 bpy.ops.object.select_all(action="DESELECT")
-for o in parts:
-    o.select_set(True)
-bpy.context.view_layer.objects.active = skin
-bpy.ops.object.join()
-person = bpy.context.view_layer.objects.active
-person.name = "shay" if SHAY else "townsperson"
-arm_mod = person.modifiers.new("Armature", "ARMATURE")
-arm_mod.object = rig
-bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=4)
-bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
+if SHAY:
+    for o in (skin, shoulders, legs, feet):
+        o.data.normals_split_custom_set_from_vertices([whole_normals[whole.find(v.co)[1]] for v in o.data.vertices])
+
+
+def joined(name, objects):
+    """One skinned mesh out of several."""
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in objects:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objects[0]
+    if len(objects) > 1:
+        bpy.ops.object.join()
+    o = bpy.context.view_layer.objects.active
+    o.name = name
+    o.modifiers.new("Armature", "ARMATURE").object = rig
+    bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=4)
+    bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
+    return o
+
+
+loose = {id(o) for pieces in PIECES.values() for o in pieces}
+person = joined("shay" if SHAY else "townsperson", [o for o in parts if id(o) not in loose])
+garments = {name: joined(name, pieces) for name, pieces in PIECES.items()}
+
+
+def dressed(*names):
+    """For the previews."""
+    for name, o in garments.items():
+        o.hide_render = name not in names
+
+
+dressed("wear_dress", "wear_drawers", "wear_shoes", "skin_legs")
 
 # --- Animation transfer -------------------------------------------------------
 PAIRS = {"pelvis": "hips", "spine_01": "spine.001", "spine_02": "spine.002", "spine_03": "spine.003", "neck_01": "neck", "head": "head"}
@@ -1249,16 +1375,33 @@ def transfer(path, pairs, clips):
         bpy.data.objects.remove(o)
 
 
-def posed(name, pose, frames):
-    """Key a loop from one of the hand-made poses."""
+def joints(body, hips, side):
+    """What a pose needs to reach for things: where its limbs are rooted and how long they are."""
+    end = "_l" if side > 0 else "_r"
+    way = lambda a, b, turn: body[turn] @ (bone_head(b) - bone_head(a))
+    chest, at = hips, "pelvis"
+    for t in ("spine_01", "spine_02", "spine_03"):
+        chest, at = chest + way(at, t, at), t
+    size = lambda a, b: (bone_head(b + end) - bone_head(a + end)).length
+    return {
+        "shoulder": chest + way("spine_03", "upperarm" + end, "spine_03"), "hip": hips + way("pelvis", "thigh" + end, "pelvis"),
+        "arm": (size("upperarm", "lowerarm"), size("lowerarm", "hand")), "leg": (size("thigh", "calf"), size("calf", "foot")),
+        "ankle": bone_head("foot" + end).z, "foot": direction(rig, "foot" + end), "ball": direction(rig, "ball" + end),
+    }
+
+
+def posed(name, pose, frames, covers=None):
+    """Key a loop from one of the hand-made poses. `covers`: metres travelled in one loop."""
     previous = begin(name)
+    if covers:
+        speeds[name] = round(covers * scene.render.fps / frames, 3)
     for f in range(frames + 1):
         body, limbs, hips = pose(f / frames)
         world = {t: body[t] @ rest(rig, t) for t in body}
         for end, side in (("_l", 1), ("_r", -1)):
             turn = body["spine_03"]
             world["clavicle" + end] = turn @ rest(rig, "clavicle" + end)
-            for part, way in limbs(side).items():
+            for part, way in limbs(side, joints(body, hips, side)).items():
                 t = part + end
                 carried = body["pelvis"] if part in ("thigh", "calf", "foot", "ball") else turn
                 at_rest = carried @ direction(rig, t)
@@ -1275,11 +1418,17 @@ if SHAY:
     transfer(MORE_ANIMATIONS, {t: "Head" if t == "head" else t for t in PAIRS}, MORE_CLIPS)
     posed("kneel", kneel, 90)
     posed("lie", lie, 90)
-    posed("crawl", lambda t: lie(t, 1.0), 40)
-    speeds["crawl"] = 0.42
-MADE = {*CLIPS.values(), *MORE_CLIPS.values(), *(("kneel", "lie", "crawl") if SHAY else ())}
+    posed("crawl", crawl, CRAWL[1], CRAWL[0])
+    posed("creep", creep, CREEP[1], CREEP[0])
+    posed("climb", climb, CLIMB[1], CLIMB[0])
+    posed("paddle", paddle, PADDLE_FRAMES)
+    posed("turn", step_round, TURN[1], math.radians(TURN[0]))
+    posed("creepTurn", lambda t: step_round(t, True), TURN[1])
+    posed("crawlTurn", crawl_round, ROLL_ROUND[1], math.radians(ROLL_ROUND[0]))
+    print("CLIP joints", {k: (round(v, 3) if isinstance(v, float) else tuple(round(c, 3) for c in v)) for k, v in joints({n: Quaternion() for n in UPRIGHT}, pelvis_rest, 1).items()})
+MADE = {*CLIPS.values(), *MORE_CLIPS.values(), *(("kneel", "lie", "crawl", "creep", "climb", "paddle", "turn", "creepTurn", "crawlTurn") if SHAY else ())}
 # In this order the game reads how fast each clip covers ground.
-rig["speeds"] = [speeds[n] for n in ("walk", "run", "creep", "crawl", "push") if n in speeds]
+rig["speeds"] = [speeds[n] for n in ("walk", "run", "creep", "crawl", "push", "climb") if n in speeds]
 for a in list(bpy.data.actions):
     if a.name not in MADE:
         bpy.data.actions.remove(a)
@@ -1316,16 +1465,31 @@ if PREVIEW:
     shot("c_front2", "idle", 0, 0, 1.1, eye_z - 0.02, 75)
     shot("c_back", "idle", 0, 190, 3.9, 0.9)
     shot("c_top", "idle", 0, 0, 0.9, eye_z + 0.12, 75)
-    for n in ("crouch", "creep", "air", "land", "seat", "push", "carry", "kneel", "lie", "crawl", "tread", "swim") if SHAY else ():
+    for n in ("crouch", "creep", "air", "land", "seat", "push", "carry", "kneel", "lie", "crawl", "tread", "swim", "climb", "paddle") if SHAY else ():
         shot(f"c_m_{n}", n, 8, 65, 3.9, 0.7)
     shot("c_walk", "walk", 8, 80, 3.9, 0.9)
     shot("c_run", "run", 5, 80, 3.9, 0.9)
     shot("c_run2", "run", 12, 80, 3.9, 0.9)
+    if SHAY:
+        shot("c_b_crawl", "crawl", 8, 160, 2.6, 0.5)
+        shot("c_b_creep", "creep", 8, 160, 3.2, 0.5)
+        shot("c_b_climb", "climb", 8, 170, 3.6, 0.8)
+        for n in ("creep", "run", "climb", "kneel"):
+            shot(f"c_k_{n}", n, 8, 25, 3.2, 0.7)
+        dressed("wear_shift", "wear_drawers", "skin_shoulders", "skin_legs", "skin_feet")
+        for yaw in (0, 90, 180):
+            shot(f"c_u_{yaw}", "idle", 0, yaw, 3.6, 0.85)
+        shot("c_u_creep", "creep", 8, 50, 3.4, 0.7)
+        shot("c_u_turn", "turn", 6, 30, 3.4, 0.8)
+        shot("c_u_crawl", "crawl", 8, 60, 3.0, 0.5)
 
 rig.name = person.name + "_rig"
 bpy.ops.object.select_all(action="DESELECT")
 rig.select_set(True)
 person.select_set(True)
+for o in garments.values():
+    o.hide_render = False
+    o.select_set(True)
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 bpy.ops.export_scene.gltf(
     filepath=OUT, export_format="GLB", use_selection=True, export_animations=True,
@@ -1333,4 +1497,4 @@ bpy.ops.export_scene.gltf(
     export_vertex_color="NAME", export_vertex_color_name="Color", export_all_vertex_colors=False,
     export_optimize_animation_size=True,
 )
-print("DONE", os.path.getsize(OUT), "tris", sum(len(p.vertices) - 2 for p in person.data.polygons))
+print("DONE", os.path.getsize(OUT), "tris", sum(len(p.vertices) - 2 for o in (person, *garments.values()) for p in o.data.polygons))

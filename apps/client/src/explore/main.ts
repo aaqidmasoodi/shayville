@@ -1,4 +1,13 @@
 import * as THREE from "three";
+import { craftOf } from "../game/boating";
+import {
+  type Climb,
+  climbName,
+  climbPose,
+  startClimb,
+  stepClimb,
+  treeAhead,
+} from "../game/climbing";
 import {
   angleDelta,
   PLAYER_RADIUS,
@@ -14,8 +23,9 @@ import { isRunning, moveIntentFromKeys, trackHeldKeys } from "../game/input";
 import { createFixedStepper } from "../game/loop";
 import { createMoves } from "../game/moves";
 import { hasRoom, pushOut, raycastObstacles, topUnder } from "../game/obstacles";
-import { EYE_HEIGHT, HEADROOM } from "../game/stance";
+import { EYE_HEIGHT, HEADROOM, turnOf } from "../game/stance";
 import { FLOAT, isUnder, type Waters } from "../game/swimming";
+import { outfitAfter, outfitNamed } from "../game/wardrobe";
 import { easeWeather, WEATHERS, type WeatherName, weatherAt } from "../game/weather";
 import { createHud } from "../hud";
 import { loadAssets } from "../render/assets";
@@ -41,6 +51,7 @@ import { createGroundView, type Hull, VIEW } from "./groundView";
 import { createGrower } from "./grower";
 import { createHands } from "./hands";
 import { loadModels, windowGlow } from "./models";
+import { createRowing } from "./rowing";
 import { createThingsView } from "./thingsView";
 
 /** Walk or fly through a generated world: `?world=name&at=x,z,heading&time=night`. */
@@ -146,6 +157,7 @@ const watersAt = (x: number, z: number): Waters => {
 };
 /** Saved things that were left floating go back to floating, not into the ground. */
 const isLoose = (t: Thing) => {
+  if (craftOf(t.kind)) return false; // Boats stay moored where they were left.
   const { level, bed } = watersAt(t.x, t.z);
   const draft = draftOf(t);
   const isAtSurface = draft !== undefined && Math.abs(t.y - level + draft) < 0.2;
@@ -160,6 +172,9 @@ const ground = await createGroundView(scene, renderer, grower, (mesh, isNew) => 
   sun.redraw();
 });
 const character = createTownsperson(assets);
+const OUTFIT_KEY = "shayville-outfit";
+let outfit = outfitNamed(remembered(OUTFIT_KEY));
+character.wear(outfit);
 scene.add(character.root);
 sun.addMover(character.root);
 
@@ -196,6 +211,9 @@ const settle: Settle = (to, from) => {
     const rise = next - y;
     const isPlank = rise < STEP_UP && things.deckAt(p.x, p.z) === next;
     const isCleared = body.isAloft && next < body.y;
+    // Nobody swims up a waterfall.
+    if (isSwimming && waterLevel - body.y > FLOAT + 0.25 + run && next < waterLevel && rise > 0)
+      return false;
     // Water bears you up the steepest bank, as far as its edge.
     const isBuoyed = (isSwimming || waterLevel - y > 0.1) && next < waterLevel + 0.3;
     if (rise > run * CLIMB + 0.02 && rise > 0.03 && !isPlank && !isCleared && !isBuoyed)
@@ -267,7 +285,9 @@ const moves = createMoves(held, (height) => {
 });
 const save = () => {
   const { removed, added } = things.edits;
-  remember(EDITS_KEY, JSON.stringify({ removed, added: [...added, ...drifting.things] }));
+  const boat = rowing.thing;
+  const loose = boat ? [...drifting.things, boat] : drifting.things;
+  remember(EDITS_KEY, JSON.stringify({ removed, added: [...added, ...loose] }));
 };
 const drifting = createDrifting(
   scene,
@@ -286,7 +306,7 @@ const drifting = createDrifting(
 for (const t of saved.added) if (isLoose(t)) drifting.add(t);
 // Wherever things have floated to by the time you leave is where you'll find them.
 window.addEventListener("pagehide", () => {
-  if (drifting.things.length) save();
+  if (drifting.things.length || rowing.thing) save();
 });
 const hands = createHands(
   scene,
@@ -332,8 +352,180 @@ const hands = createHands(
   },
   (mesh, isNew) => (isNew ? sun.addMover(mesh) : sun.removeMover(mesh)),
 );
-/** Somewhere to slide to when sitting down on a bench or getting up from it. */
-let glide: { x: number; z: number; heading: number; isSeat: boolean } | undefined;
+const rowing = createRowing(
+  scene,
+  models,
+  watersAt,
+  (x, z, level) => {
+    const bed = world.heightAt(x, z);
+    // Planks bar the way, and so does anything that stands out of the water.
+    if (footing(x, z) > bed + 0.01) return true;
+    const p = pushOut({ x, z }, level - 0.35, 0.15, things.near(x, z), 1.2);
+    return p.x !== x || p.z !== z;
+  },
+  {
+    splash: (x, y, z, force) => splashes.burst(x, y, z, force),
+    stir: (x, z, strength) => ground.stir(x, z, strength),
+    shadow: (mesh, isNew) => (isNew ? sun.addMover(mesh) : sun.removeMover(mesh)),
+  },
+);
+let climbing: Climb | undefined;
+/** Metres a second up the trunk, for the animation. */
+let climbRate = 0;
+/** Between springing off a tree and landing. */
+let isLeaping = false;
+const canReach = () => {
+  const { stance, isAloft } = moves.body;
+  return !flight && !glide && !climbing && !rowing.thing && !hands.grip && !isAloft && stance;
+};
+const treeNear = () =>
+  canReach() === "stand" ? treeAhead(state, things.around(state.x, state.z, 4)) : undefined;
+const boatNear = () => {
+  const stance = canReach();
+  if (stance !== "stand" && stance !== "swim") return undefined;
+  return rowing.near(state, boatsAround());
+};
+function* boatsAround() {
+  yield* drifting.around(state.x, state.z, 6);
+  yield* things.around(state.x, state.z, 6);
+}
+function grabTree(tree: Thing) {
+  climbing = startClimb(tree, { ...state, y: moves.body.y });
+  moves.hold("climb", moves.body.y);
+}
+/** Off the tree: dropped to her feet at the bottom, or springing away from it. */
+function letGo(isLeap: boolean) {
+  if (!climbing) return;
+  const { side } = climbing;
+  climbing = undefined;
+  climbRate = 0;
+  if (!isLeap) return moves.place(moves.body.y);
+  moves.leap();
+  isLeaping = true;
+  // Where she's looking, unless that's into the trunk.
+  const look = follow.yaw + Math.PI;
+  const way = Math.cos(look - side) > 0.1 ? look : side;
+  state = { ...state, vx: Math.sin(way) * 3.4, vz: Math.cos(way) * 3.4, heading: way };
+}
+function climbStep(dt: number) {
+  if (!climbing) return false;
+  const { x: around, z: up } = moveIntentFromKeys(held);
+  const before = climbing.height;
+  climbing = stepClimb(climbing, up, around, dt);
+  climbRate = (climbing.height - before) / dt;
+  const pose = climbPose(climbing);
+  const floor = footing(pose.x, pose.z);
+  if (climbRate < 0 && pose.y <= floor) {
+    letGo(false);
+    return false;
+  }
+  const k = 1 - Math.exp(-12 * dt);
+  const turn = angleDelta(state.heading, pose.heading);
+  state = {
+    x: state.x + (pose.x - state.x) * k,
+    z: state.z + (pose.z - state.z) * k,
+    vx: 0,
+    vz: 0,
+    heading: state.heading + turn * k,
+  };
+  moves.hold("climb", moves.body.y + (Math.max(pose.y, floor) - moves.body.y) * k);
+  return true;
+}
+function board(t: Thing) {
+  if (!drifting.take(t)) things.take(t);
+  rowing.board(t, state.heading);
+  moves.hold("row", moves.body.y);
+  save();
+}
+/** Out of the boat: on to planks or the bank if there's one beside her, or into the water. */
+function disembark() {
+  const boat = rowing.thing;
+  if (!boat) return;
+  const { level } = watersAt(state.x, state.z);
+  let best: { x: number; z: number; y: number; isWater: boolean } | undefined;
+  let least = Number.POSITIVE_INFINITY;
+  for (let r = 1.1; r <= 4.4; r += 0.3)
+    for (let k = 0; k < 16; k++) {
+      const a = state.heading + (k * Math.PI) / 8;
+      const x = state.x + Math.sin(a) * r;
+      const z = state.z + Math.cos(a) * r;
+      const y = footing(x, z, level + 0.6);
+      const depth = watersAt(x, z).level - y;
+      if (y > level + 1 || !hasRoom({ x, z }, y, 1.5, PLAYER_RADIUS, things.near(x, z))) continue;
+      // Dry feet if possible, then wading, then a swim; and the nearer the better.
+      const cost = r + (depth > 1 ? 9 : depth > 0.1 ? 3 : 0);
+      if (cost >= least || (depth > 1 && r < 1.5)) continue;
+      least = cost;
+      best = { x, z, y, isWater: depth > 1 };
+    }
+  const left = rowing.leave();
+  if (left) things.put(left);
+  save();
+  if (!best) return moves.lower(moves.body.y);
+  glide = { x: best.x, z: best.z, heading: state.heading, isSeat: false };
+  if (best.isWater) moves.lower(moves.body.y);
+  else {
+    glide.over = best.y;
+    moves.place(Math.max(best.y, moves.body.y));
+  }
+  sinceWater = 0;
+}
+function rowStep(dt: number) {
+  const { x, z } = moveIntentFromKeys(held);
+  const strokes = { ahead: Math.sign(z), turn: -Math.sign(x), isHurrying: isRunning(held) };
+  const seat = rowing.step(strokes, dt);
+  if (!seat) return false;
+  if (seat.isThrown) {
+    // Over the falls: she and the boat come down separately.
+    const left = rowing.leave();
+    if (left) things.put(left);
+    save();
+    state = { ...state, vx: Math.sin(state.heading) * 2, vz: Math.cos(state.heading) * 2 };
+    moves.place(moves.body.y);
+    return false;
+  }
+  const k = 1 - Math.exp(-14 * dt);
+  const turn = angleDelta(state.heading, seat.heading);
+  state = {
+    x: state.x + (seat.x - state.x) * k,
+    z: state.z + (seat.z - state.z) * k,
+    vx: 0,
+    vz: 0,
+    heading: state.heading + turn * k,
+  };
+  moves.hold("row", moves.body.y + (seat.y - moves.body.y) * k);
+  return true;
+}
+/** G for trees and B for boats. Returns true if the key did something. */
+function pressReach(code: string): boolean {
+  if (flight) return false;
+  if (climbing) {
+    if (code === "Space") letGo(true);
+    else if (code === "KeyG") letGo(false);
+    return code === "Space" || code === "KeyG";
+  }
+  if (rowing.thing) {
+    if (code === "Space" || code === "KeyB") disembark();
+    return true;
+  }
+  const boat = code === "KeyB" ? boatNear() : undefined;
+  if (boat) board(boat);
+  const tree = code === "KeyG" && !boat && !hands.hint(state) ? treeNear() : undefined;
+  if (tree) grabTree(tree);
+  return Boolean(boat || tree);
+}
+/**
+ * Somewhere to slide to: on to a bench or off it, or out of the water or a boat. On the way to
+ * planks or a bank, `over` is the height she's held up at, so she can't drop into the gap.
+ */
+interface Glide {
+  x: number;
+  z: number;
+  heading: number;
+  isSeat: boolean;
+  over?: number;
+}
+let glide: Glide | undefined;
 function pressSit() {
   const bench = moves.body.stance === "sit" ? undefined : hands.seat(state);
   if (!bench) return false;
@@ -392,7 +584,7 @@ function haulOut() {
   if (!ledge) return false;
   const { level } = watersAt(state.x, state.z);
   splashes.burst(state.x, level, state.z, 0.35);
-  glide = { x: ledge.x, z: ledge.z, heading: state.heading, isSeat: false };
+  glide = { x: ledge.x, z: ledge.z, heading: state.heading, isSeat: false, over: ledge.y };
   moves.place(ledge.y);
   sinceWater = 0;
   return true;
@@ -444,6 +636,12 @@ const floorAt = (x: number, z: number) => Math.max(footing(x, z), world.surfaceA
 const doubleTap = createDoubleTap();
 
 function takeOff() {
+  climbing = undefined;
+  if (rowing.thing) {
+    const left = rowing.leave();
+    if (left) things.put(left);
+    save();
+  }
   hands.release(state, moves.body.y);
   glide = undefined;
   const { x, y, z } = follow.camera.position;
@@ -486,9 +684,13 @@ window.addEventListener("keydown", (e) => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   }
   if (e.repeat) return;
-  if (e.code === "KeyF" || (e.code === "Space" && doubleTap(e.timeStamp))) {
+  // Leaping from a tree or out of a boat isn't the first half of taking off.
+  const isHeldFast = Boolean(climbing || rowing.thing);
+  if (e.code === "KeyF" || (e.code === "Space" && !isHeldFast && doubleTap(e.timeStamp))) {
     if (flight) land();
     else takeOff();
+  } else if (pressReach(e.code)) {
+    return;
   } else if (e.code === "Space" && !flight && haulOut()) {
     // Out of the water and on to the planks.
   } else if (!flight && !(e.code === "KeyX" && !hands.isDragging && pressSit()))
@@ -507,6 +709,12 @@ window.addEventListener("keydown", (e) => {
     wear(LOOKS[(LOOKS.indexOf(look) + 1) % LOOKS.length] ?? LOOKS[0]);
     announce(`Look: ${look.name}`);
     remember(LOOK_KEY, look.id);
+  }
+  if (e.code === "KeyK" && !flight) {
+    outfit = outfitAfter(outfit);
+    character.wear(outfit);
+    remember(OUTFIT_KEY, outfit.id);
+    announce(outfit.name);
   }
   if (e.code === "KeyM")
     window.open(`/map.html?world=${encodeURIComponent(name)}`, "shayville-map");
@@ -536,7 +744,17 @@ function announce(text: string) {
 }
 let hasDived = false;
 function hintNow() {
-  if (moves.body.stance !== "swim") return hands.hint(state);
+  if (climbing) return "W S  up and down · A D  around · Space  leap off";
+  if (rowing.thing) return "W S  paddle · A D  steer · Shift  harder · B  get out";
+  const boat = boatNear();
+  const boatName = boat && `B  get into the ${craftOf(boat.kind)?.name}`;
+  if (moves.body.stance !== "swim") {
+    const thing = hands.hint(state);
+    if (boatName) return thing ? `${boatName} · ${thing}` : boatName;
+    const tree = thing ? undefined : treeNear();
+    return tree ? `G  climb the ${climbName(tree.kind)}` : thing;
+  }
+  if (boatName) return boatName;
   if (ledgeAhead()) return "Space  climb out";
   return hasDived ? "" : "Hold C to dive, Space to come up";
 }
@@ -670,6 +888,8 @@ function wet(dt: number) {
       isHollow: false,
     });
   }
+  const mine = rowing.thing;
+  if (mine) hulls.push({ ...hullOf(mine), stir: Math.min(1, 0.12 + rowing.speed * 0.4) });
   if (isNear) for (const t of boatsNear()) hulls.push(hullOf(t));
   ground.float(hulls);
 }
@@ -711,12 +931,14 @@ function frame(dt: number, now: number) {
     previous = state;
     footBefore = moves.body.y;
     const waters = watersAt(state.x, state.z);
-    const floor = underfoot(state.x, state.z, moves.body.y);
+    const under = underfoot(state.x, state.z, moves.body.y);
+    const floor = Math.max(under, glide?.over ?? under);
     const { intent, pace } = moves.step(floor, STEP, waters);
     drifting.step({ ...state, y: moves.body.y }, STEP);
-    if (slide(STEP)) continue;
+    if (slide(STEP) || climbStep(STEP) || rowStep(STEP)) continue;
+    if (isLeaping && !moves.body.isAloft) isLeaping = false;
     const heading = hands.step(state, STEP);
-    const facing = hands.isDragging ? follow.yaw + Math.PI : undefined;
+
     const next = stepPlayer(
       { ...state, heading },
       intent,
@@ -724,7 +946,12 @@ function frame(dt: number, now: number) {
       follow.yaw,
       settle,
       STEP,
-      facing,
+      {
+        turn: hands.isDragging ? 1.6 : turnOf(moves.body.stance, isRunning(held)),
+        backsUp: moves.body.stance === "lie",
+        facing: hands.isDragging ? follow.yaw + Math.PI : undefined,
+        grip: isLeaping ? 0.12 : 1,
+      },
     );
     // Something dragged stops her where it would hit a wall.
     const { x, z } = state;
@@ -753,7 +980,8 @@ function frame(dt: number, now: number) {
     // Feet meet the ground exactly; only sharp edges like a bridge's end are eased.
     const { body } = moves;
     const isSwimming = body.stance === "swim";
-    if (body.isAloft || isSwimming) {
+    const isCarried = climbing !== undefined || rowing.thing !== undefined;
+    if (body.isAloft || isSwimming || isCarried) {
       const y = footBefore + (body.y - footBefore) * a;
       footY = isSwimming ? footY + (y - footY) * (1 - Math.exp(-22 * dt)) : y;
     } else {
@@ -783,6 +1011,8 @@ function frame(dt: number, now: number) {
           )
         : 0,
       pitch: isDeepDown ? pitch : 0,
+      climbing: climbRate,
+      stroke: rowing.stroke,
     });
     motion.impact = Math.max(motion.impact, hands.takeDip());
     const bob = isSwimming && !isDeepDown ? 0.025 * Math.sin(time * 1.7) : 0;
@@ -791,6 +1021,7 @@ function frame(dt: number, now: number) {
     character.root.updateMatrixWorld(true);
     hands.update(drawn, footY, character.grip, dt);
     drifting.update(drawn, a, time);
+    rowing.update(character.palms, a, time, dt);
     // Until she dives the view rides above the waves, whatever she does in them.
     const seenAt = isSwimming && !isDiving ? Math.max(footY, level - 0.95) : footY;
     follow.update(drawn, dt, seenAt, EYE_HEIGHT[body.stance], motion.lean);
@@ -893,6 +1124,7 @@ if (import.meta.env.DEV)
       hands,
       things,
       drifting,
+      rowing,
       world,
       air,
       wear: (id: string) => wear(lookNamed(id)),

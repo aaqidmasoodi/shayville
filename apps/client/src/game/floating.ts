@@ -2,7 +2,7 @@ import type { PieceName, Thing } from "../worldgen/pieces";
 import type { Waters } from "./swimming";
 
 /** How deep each thing sits when it floats. Anything not listed sinks. */
-const DRAFTS: Partial<Record<PieceName, number>> = { jar: 0.4, baskets: 0.14, quffa: 0 };
+const DRAFTS: Partial<Record<PieceName, number>> = { jar: 0.4, baskets: 0.14, quffa: 0, skiff: 0 };
 export const draftOf = (t: Pick<Thing, "kind" | "full">): number | undefined =>
   t.full ? undefined : DRAFTS[t.kind];
 
@@ -48,7 +48,8 @@ export function stepDrift(
   const vx = d.vx + ((isDown ? 0 : w.current[0] * carry) - d.vx) * grip + shove[0] * dt;
   const vz = d.vz + ((isDown ? 0 : w.current[1] * carry) - d.vz) * grip + shove[1] * dt;
   let { vy } = d;
-  if (isAfloat) vy += ((rest - d.y) * 22 - vy * 3.4) * dt;
+  // Nothing drops faster than it would fall, even over a waterfall.
+  if (isAfloat) vy += Math.max(-9.8, (rest - d.y) * 22 - vy * 3.4) * dt;
   else vy += (-SINK_SPEED - vy) * (1 - Math.exp(-4 * dt));
   const y = Math.max(w.bed, d.y + vy * dt);
   const speed = Math.hypot(vx, vz);

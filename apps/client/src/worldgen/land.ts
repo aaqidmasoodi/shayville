@@ -34,7 +34,13 @@ export interface Ground {
   waterLevel: number;
   /** Metres to the nearest river or lake shore, up to FAR. */
   toWater: number;
-  /** Which way a river runs, and how fast, from 0 to 1. */
+  /** Which way a river runs, and how fast: about 0.6 on the plain, 2 and more at a fall. */
   current?: readonly [number, number];
+  /** Broken water, 0 to 1: rapids, and the churn below a waterfall. */
+  rush?: number;
+  /** Metres to one side of the middle of the nearest river. */
+  across?: number;
+  /** Bare rock, 0 to 1, where a river has cut down through it. */
+  rocky?: number;
 }
 export const FAR = 900;

@@ -13,6 +13,15 @@ const OASIS_CELL = 1900;
 /** How far from a river the land starts sloping down to it. */
 const VALLEY = 240;
 
+/** Rivers below this height come down to the sea with the land. */
+const COAST = 14;
+const TALLEST_FALL = 17;
+/**
+ * A waterfall is sharp in the river and fans out into a slope to either side, so the land
+ * meets it as a gorge and not as a wall across the country.
+ */
+const fallLength = (edge: number) => 4.5 + 1.15 * Math.max(0, edge);
+
 /** What a region may become. Dry country gets the most variety because there is most of it. */
 const DRY: readonly Land[] = [
   "goldenDunes",
@@ -70,7 +79,8 @@ export function createTerrain(seed: number) {
   function slopeAt(x: number, z: number): Slope {
     const { low, uplift } = shape(x, z);
     return {
-      height: low + 300 * uplift,
+      // Mountains by the sea are cut by deep valleys, so rivers come down to it by degrees.
+      height: low + Math.min(300 * uplift, 5 * Math.max(0, low - COAST)),
       rain: 0.25 + 1.5 * ramp(-0.1, 0.3, rainAt(x, z)) + 1.6 * uplift,
     };
   }
@@ -125,8 +135,16 @@ export function createTerrain(seed: number) {
   function waterNear(x: number, z: number) {
     const [bx, bz] = rivers.bend(x, z);
     let edge = FAR;
+    let nearest = FAR;
     let flow = 0;
-    let current: readonly [number, number] = [0, 0];
+    /** Sums over every river near, so that where two meet the current turns smoothly. */
+    let flowX = 0;
+    let flowZ = 0;
+    let rush = 0;
+    let rocky = 0;
+    let pool = 0;
+    let across = 0;
+    let width = 1;
     let kind: "river" | "wadi" | "lake" | undefined;
     // Where two waters meet their levels are mixed, so banks never jump.
     let levels = 0;
@@ -143,20 +161,71 @@ export function createTerrain(seed: number) {
         (s.wa + (s.wb - s.wa) * t);
       if (d < VALLEY) {
         const w = ((VALLEY - d) / (6 + Math.max(0, d))) ** 2;
-        levels += w * (s.la + (s.lb - s.la) * t);
+        const { levelFrom = 0, levelTo = 1 } = s;
+        const run = Math.min(1, Math.max(0, (t - levelFrom) / (levelTo - levelFrom)));
+        let level = s.la + (s.lb - s.la) * run;
+        const length = Math.sqrt(length2);
+        let pace = length ? Math.min(1.6, 0.55 + (14 * Math.abs(s.la - s.lb)) / length) : 0;
+        if (s.fall) {
+          const { at, drop } = s.fall;
+          const half = s.wa + (s.wb - s.wa) * t;
+          // Metres past the lip, which is worn back in the middle like a horseshoe.
+          const past =
+            (t - at) * length - 5 * ramp(-half, 0, d) + 3.6 * noise(seed + 19, x / 15, z / 15);
+          const long = fallLength(d);
+          level = s.la + (s.lb + drop - s.la) * run - drop * ramp(0, long, past);
+          const strength = Math.min(1, drop / 8) * (d < edge ? 1 : 0);
+          const isInside = d < 2 ? 1 : 0;
+          rush = Math.max(rush, isInside * strength * ramp(0, 3, past) * ramp(30, 5, past));
+          pool = Math.max(pool, isInside * strength * ramp(1, 6, past) * ramp(26, 12, past));
+          rocky = Math.max(
+            rocky,
+            strength * ramp(75, 12, d) * ramp(-22, -3, past) * ramp(long + 26, long * 0.8, past),
+          );
+          pace += 1.6 * ramp(-26, 0, past) * ramp(30, 6, past);
+        }
+        levels += w * level;
         weights += w;
+        if (s.kind === "river" && length) {
+          const way = (s.la >= s.lb ? pace : -pace) / length;
+          flowX += w * dx * way;
+          flowZ += w * dz * way;
+        }
       }
-      if (d < edge) {
+      // Where running water rises in a dry bed or joins one, it is the water that shows.
+      const rank = s.kind === "wadi" ? Math.max(d, -0.01) : d;
+      if (rank < nearest) {
+        nearest = rank;
         edge = d;
         flow = s.flow;
         kind = s.kind;
-        if (s.kind === "river" && length2) {
-          const speed = (s.la >= s.lb ? 1 : -1) / Math.sqrt(length2);
-          current = [dx * speed, dz * speed];
-        }
+        width = s.wa + (s.wb - s.wa) * t;
+        if (length2) across = ((bx - s.ax) * dz - (bz - s.az) * dx) / Math.sqrt(length2);
       }
     }
-    return { edge, level: weights ? levels / weights : 0, flow, kind, current };
+    const level = weights ? levels / weights : 0;
+    const along = weights ? ([flowX / weights, flowZ / weights] as const) : ([0, 0] as const);
+    return { edge, level, flow, kind, along, rush, rocky, pool, across, width };
+  }
+
+  /** Rivers are drawn straight and then bent; this bends a direction the same way. */
+  function bentBack(x: number, z: number, [fx, fz]: readonly [number, number]) {
+    const speed = Math.sqrt(fx * fx + fz * fz);
+    if (speed < 0.01) return [0, 0] as const;
+    const STEP = 4;
+    const [ox, oz] = rivers.bend(x, z);
+    const [ax, az] = rivers.bend(x + STEP, z);
+    const [bx, bz] = rivers.bend(x, z + STEP);
+    const a = (ax - ox) / STEP;
+    const b = (bx - ox) / STEP;
+    const c = (az - oz) / STEP;
+    const d = (bz - oz) / STEP;
+    const size = a * d - b * c;
+    const way = size < 0 ? -1 : 1;
+    const wx = (d * fx - b * fz) * way;
+    const wz = (a * fz - c * fx) * way;
+    const k = speed / Math.max(0.001, Math.sqrt(wx * wx + wz * wz));
+    return [wx * k, wz * k] as const;
   }
 
   /** Centre of the oasis in a square, if it has one. */
@@ -209,20 +278,61 @@ export function createTerrain(seed: number) {
 
   function raw(x: number, z: number): Ground {
     const { low, uplift } = shape(x, z);
-    const shore = low + 5 * noise(seed + 14, x / 240, z / 240) * ramp(30, 0, low);
-    if (shore < 0) return { land: "sea", height: Math.max(-30, shore), waterLevel: 0, toWater: 0 };
-
+    const open0 = low + 5 * noise(seed + 14, x / 240, z / 240) * ramp(30, 0, low);
+    const sea = (height: number): Ground => ({
+      land: "sea",
+      height: Math.max(-30, height),
+      waterLevel: 0,
+      toWater: 0,
+    });
+    if (low < -8) return sea(open0);
     const water = waterNear(x, z);
+    // The coast is ragged, but runs smoothly past a river's mouth so the river reaches it.
+    const shore = low + (open0 - low) * ramp(0, 110, water.edge);
+    if (shore < 0) return sea(shore);
     // Rivers come down to the sea's level by the time they reach the coast.
-    if (shore < 14) water.level = Math.min(water.level, shore);
+    const above = water.level;
+    const isFalling = ramp(4, 8, above - COAST);
+    // The land here slopes about 1 in 20. A big drop is taken in a leap, with the country easing
+    // down to either side, below a long cascade if one leap isn't enough.
+    const past = Math.max(0, shore - COAST);
+    const leap = Math.min(TALLEST_FALL, Math.max(0, above - COAST));
+    const spread = 0.02 + (leap / 45) * (1 + Math.max(0, water.edge) / 4.5);
+    const steps = isFalling * (leap * ramp(0, spread, past) + 14 * past);
+    water.level = Math.min(above, shore + 0.2 * past + steps);
+    const high = isFalling * Math.min(1, (above - COAST) / 8);
+    if (water.kind === "river" && high > 0) {
+      const foot = ramp(2, -1, water.edge) * ramp(COAST + 0.16, COAST, shore) * high;
+      water.rush = Math.max(water.rush, foot * ramp(12.3, 13.8, shore));
+      water.pool = Math.max(water.pool, foot * ramp(12.5, 13.4, shore));
+      const beside = ramp(75, 12, water.edge) * ramp(12.6, 13.7, shore);
+      water.rocky = Math.max(
+        water.rocky,
+        high * beside * ramp(COAST + spread + 1.2, COAST + spread * 0.9, shore),
+      );
+    }
     // The bank stands a little above the water and carries on smoothly under it.
     const bank = water.level + 0.8 * ramp(0, 5, shore);
     if (water.edge < 0 && water.kind) {
-      const deep = water.kind === "wadi" ? 1.5 : water.kind === "lake" ? 7 : 3.5;
-      const height = bank - deep * ramp(0, -14, water.edge);
+      const { width, across } = water;
+      const deep =
+        water.kind === "wadi" ? 1.5 : water.kind === "lake" ? 7 : Math.min(3.5, 1.6 + width * 0.15);
+      const height =
+        bank - (deep + 3 * water.pool) * ramp(0, -Math.min(14, width * 0.8), water.edge);
       // A wadi's bed stays dry.
       const waterLevel = water.level - (water.kind === "wadi" ? 3 : 0);
-      return { land: water.kind, height, waterLevel, toWater: 0, current: water.current };
+      const current = water.kind === "river" ? bentBack(x, z, water.along) : undefined;
+      const { rush, rocky } = water;
+      const ground: Ground = {
+        land: water.kind,
+        height,
+        waterLevel,
+        toWater: 0,
+        rush,
+        rocky,
+        across,
+      };
+      return current ? { ...ground, current } : ground;
     }
     const toWater = water.kind === "wadi" ? FAR : water.edge;
     const region = regionAt(x, z);
@@ -233,10 +343,23 @@ export function createTerrain(seed: number) {
     const isValley = water.edge < VALLEY;
     // Where the country lies lower than the river, a level bank keeps the water in.
     const rim = open < bank ? 30 : 0;
-    const height = isValley ? bank + (open - bank) * ramp(rim, VALLEY, water.edge) : open;
+    // Rock breaks into ledges and blocks; soil lies smooth.
+    const { rocky } = water;
+    const broken = rocky
+      ? rocky * ramp(1, 9, water.edge) * (3.2 * layered(seed + 18, x / 11, z / 11, 2) + 0.8)
+      : 0;
+    const height =
+      (isValley ? bank + (open - bank) * ramp(rim, VALLEY, water.edge) : open) + broken;
     const isWet = isValley && water.kind !== "wadi";
     const waterLevel = isWet ? Math.min(water.level, height - 0.3) : isValley ? water.level - 3 : 0;
-    const at = (land: Land): Ground => ({ land, height, waterLevel, toWater });
+    const at = (land: Land): Ground => ({
+      land,
+      height,
+      waterLevel,
+      toWater,
+      rocky,
+      across: water.across,
+    });
 
     const patch = noise(seed + 16, x / 330, z / 330);
     if (uplift > 0.3) {
@@ -295,6 +418,8 @@ export function createTerrain(seed: number) {
 
   return {
     at: (x: number, z: number): Ground => raw(x + home.x, z + home.z),
+    /** Metres to the nearest river, lake or dry bed; less than nothing inside one. */
+    toBed: (x: number, z: number) => waterNear(x + home.x, z + home.z).edge,
     /** Oases whose centre lies in a square of the map. */
     oases(x0: number, z0: number, x1: number, z1: number) {
       const found: { x: number; z: number; radius: number }[] = [];
@@ -309,6 +434,7 @@ export function createTerrain(seed: number) {
       return found;
     },
     home,
+    rivers,
   };
 }
 

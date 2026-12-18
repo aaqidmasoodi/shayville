@@ -1,5 +1,6 @@
 import type { PieceName, Thing } from "../worldgen/pieces";
 import { shapeOf } from "../worldgen/pieces";
+import { craftOf } from "./boating";
 
 /** What can be picked up or dragged, and how heavy it is. Everything else is too big or fixed. */
 interface Heft {
@@ -96,7 +97,9 @@ const isThing = (v: unknown): v is Thing => {
   if (typeof v !== "object" || v === null) return false;
   const t = v as Record<string, unknown>;
   const isSound = ["x", "y", "z", "turn", "scale"].every((k) => Number.isFinite(t[k]));
-  return isSound && typeof t.kind === "string" && heftOf(t.kind as PieceName) !== undefined;
+  if (!isSound || typeof t.kind !== "string") return false;
+  const kind = t.kind as PieceName;
+  return heftOf(kind) !== undefined || craftOf(kind) !== undefined;
 };
 /** Read saved edits, dropping anything damaged. */
 export function readEdits(text: string | null): Edits {

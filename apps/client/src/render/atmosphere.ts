@@ -104,6 +104,11 @@ const SKY_GLSL = `
     vec3 c = photo(uFrom, uv, uTurn.x, lod, grain) * uGain.x;
     if (uTurn.w > 0.0) c = mix(c, photo(uTo, uv, uTurn.y, lod, grain) * uGain.y, uTurn.w);
     if (uGain.w > 0.0) c = mix(c, photo(uStorm, uv, uTurn.z, lod, grain) * uGain.z * uStormTint, uGain.w);
+    // The photographs burn out far around the sun. Held back, the sky there keeps its colour,
+    // and so does the haze that borrows from it; the sun itself is drawn on top.
+    float bright = max(c.r, max(c.g, c.b));
+    float over = max(0.0, bright - 0.55);
+    c *= (bright - over + over / (1.0 + over * 1.55)) / max(bright, 0.001);
     return c;
   }`;
 
@@ -356,7 +361,7 @@ export async function createAtmosphere(renderer: THREE.WebGLRenderer) {
       air.uniforms.uAirSunDir.value.set(...d.sunDir);
       air.uniforms.uAirSun.value
         .setRGB(...d.light)
-        .multiplyScalar(0.5 * isUp * d.skyLevel * (1 - storm));
+        .multiplyScalar(0.22 * isUp * d.skyLevel * (1 - storm));
       const target = renderer.getRenderTarget();
       renderer.setRenderTarget(soft);
       renderer.render(copyScene, copyCamera);
