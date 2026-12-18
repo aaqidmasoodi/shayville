@@ -15,6 +15,11 @@
       #where { right: 20px; top: 16px; margin: 0; pointer-events: none; font-size: 17px; }
       #hint { left: 0; right: 0; bottom: 22%; margin: 0; text-align: center; font-size: 17px; pointer-events: none; }
       #help { max-width: 70%; }
+      #breath { left: 50%; bottom: 17%; width: 180px; height: 5px; margin-left: -90px; opacity: 0;
+        transition: opacity 0.4s; pointer-events: none; border-radius: 3px; background: #0d2a30a0; }
+      #breath::before { content: ""; display: block; height: 100%; border-radius: 3px; background: #bfe6e4;
+        width: calc(var(--left, 1) * 100%); }
+      #breath[data-low="true"]::before { background: #e8955c; }
       #time { right: 20px; bottom: 16px; padding: 8px 18px; cursor: pointer;
         background: #2a1a12b0; border: 1px solid #e3b45c90; border-radius: 4px; }
       #time:hover { background: #4a2c1ad0; }
@@ -26,8 +31,9 @@
     <p id="loading" class="hud">Growing the world…</p>
     <p id="where" class="hud"></p>
     <p id="hint" class="hud"></p>
+    <div id="breath" class="hud" aria-hidden="true"></div>
     <p id="stats" class="hud" hidden></p>
-    <p id="help" class="hud">WASD to walk, Shift to run, Space to jump, Q and E to lean, C to crouch, Z to lie down, X to sit, G to pick up or drag, mouse to look, scroll to zoom, Space twice to fly and again to land (Space up, Q down, Shift for speed), M for the map, N for the next prayer time, R to change the weather, L to change the look, P for speed, Esc to free the mouse</p>
+    <p id="help" class="hud">WASD to walk, Shift to run, Space to jump, Q and E to lean, C to crouch, Z to lie down, X to sit, G to pick up, drag or fill a jar, C and Space to dive and rise in water, mouse to look, scroll to zoom, Space twice to fly and again to land (Space up, Q down, Shift for speed), M for the map, N for the next prayer time, R to change the weather, L to change the look, P for speed, Esc to free the mouse</p>
     <button id="time" class="hud" type="button">Night</button>
     <script type="module" src="/src/explore/main.ts"></script>
   </body>

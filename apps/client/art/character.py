@@ -31,7 +31,7 @@ if SHAY:
     MORE_ANIMATIONS = args[3]
     CLIPS |= {
         "Crouch_Idle_Loop": "crouch", "Crouch_Fwd_Loop": "creep", "Jump_Loop": "air", "Jump_Land": "land",
-        "Sitting_Idle_Loop": "seat", "Push_Loop": "push",
+        "Sitting_Idle_Loop": "seat", "Push_Loop": "push", "Swim_Idle_Loop": "tread", "Swim_Fwd_Loop": "swim",
     }
     MORE_CLIPS = {"Walk_Carry_Loop": "carry"}
 DATA = LocationService.get_user_data()
@@ -1316,7 +1316,7 @@ if PREVIEW:
     shot("c_front2", "idle", 0, 0, 1.1, eye_z - 0.02, 75)
     shot("c_back", "idle", 0, 190, 3.9, 0.9)
     shot("c_top", "idle", 0, 0, 0.9, eye_z + 0.12, 75)
-    for n in ("crouch", "creep", "air", "land", "seat", "push", "carry", "kneel", "lie", "crawl") if SHAY else ():
+    for n in ("crouch", "creep", "air", "land", "seat", "push", "carry", "kneel", "lie", "crawl", "tread", "swim") if SHAY else ():
         shot(f"c_m_{n}", n, 8, 65, 3.9, 0.7)
     shot("c_walk", "walk", 8, 80, 3.9, 0.9)
     shot("c_run", "run", 5, 80, 3.9, 0.9)

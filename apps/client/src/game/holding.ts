@@ -21,6 +21,8 @@ const HEFTS: Partial<Record<PieceName, Heft>> = {
   cart: { name: "cart", kg: 80, how: "drag" },
 };
 export const heftOf = (kind: PieceName): Heft | undefined => HEFTS[kind];
+/** What a jarful of water adds, in kilograms. */
+export const JARFUL = 9;
 export const SEATS: ReadonlySet<PieceName> = new Set(["mudBench"]);
 
 /** How much of your usual pace is left with this in your hands. */

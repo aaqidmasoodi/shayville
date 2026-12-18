@@ -234,6 +234,8 @@ export interface Thing {
   scale: number;
   /** Keeps its own shade when moved; otherwise the shade comes from where it stands. */
   tone?: number;
+  /** A jar with water in it. */
+  full?: boolean;
 }
 
 const WHOLE: readonly Solid[] = [];

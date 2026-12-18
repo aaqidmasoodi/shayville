@@ -1,10 +1,11 @@
 import * as THREE from "three";
 import { angleDelta, type PlayerState } from "../game/controller";
-import { armsLength, burden, heftOf, SEATS, withinReach } from "../game/holding";
+import { armsLength, burden, heftOf, JARFUL, SEATS, withinReach } from "../game/holding";
 import type { Motion } from "../game/moves";
 import { shapeOf, type Thing } from "../worldgen/pieces";
+import { createLoner } from "./loner";
 import type { Models } from "./models";
-import { tintOf, toneAt } from "./thingsView";
+import { toneAt } from "./thingsView";
 
 /** Where a held thing is, in the world. */
 interface Pose {
@@ -41,19 +42,19 @@ const ease = (t: number) => t * t * (3 - 2 * t);
  */
 export function createHands(
   scene: THREE.Scene,
-  { models }: Models,
+  models: Models,
   ground: Ground,
   /** Height to set something down on, or undefined if it won't fit there. */
-  spotFor: (x: number, z: number, y: number, radius: number) => number | undefined,
+  spotFor: (x: number, z: number, y: number, radius: number, thing: Thing) => number | undefined,
+  /** Is there water to fill a jar from, where she stands? */
+  hasWater: (x: number, z: number) => boolean,
   onShadow: (mesh: THREE.Object3D, isNew: boolean) => void,
 ) {
   let held: Held | undefined;
-  let meshes: THREE.InstancedMesh[] = [];
+  let view: ReturnType<typeof createLoner> | undefined;
   let dip = 0;
-  const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const at = new THREE.Vector3();
-  const size = new THREE.Vector3();
   const palm = new THREE.Vector3();
 
   const reachable = (me: PlayerState, wanted: (k: Thing["kind"]) => boolean) =>
@@ -61,28 +62,16 @@ export function createHands(
   const canHold = (k: Thing["kind"]) => heftOf(k) !== undefined;
 
   function show(t: Thing) {
-    // Instanced like everything else, so it uses shaders that are already built.
-    meshes = (models.get(t.kind) ?? [])
-      .filter((p) => p.from <= 0)
-      .map(({ geometry, material }) => {
-        const mesh = new THREE.InstancedMesh(geometry, material, 1);
-        mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(tintOf(t)), 3);
-        mesh.frustumCulled = false;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        scene.add(mesh);
-        onShadow(mesh, true);
-        return mesh;
-      });
+    view = createLoner(scene, models, t);
+    for (const mesh of view.meshes) onShadow(mesh, true);
   }
   function hide() {
-    for (const mesh of meshes) {
-      onShadow(mesh, false);
-      scene.remove(mesh);
-      mesh.dispose();
-    }
-    meshes = [];
+    for (const mesh of view?.meshes ?? []) onShadow(mesh, false);
+    view?.remove();
+    view = undefined;
   }
+  const canFill = (me: PlayerState) =>
+    held?.thing.kind === "jar" && !held.thing.full && hasWater(me.x, me.z);
   function finish() {
     if (!held) return;
     const { thing, to, from } = held;
@@ -115,20 +104,32 @@ export function createHands(
       return d;
     },
     hint(me: PlayerState): string {
-      if (held) return held.to ? "" : held.how === "carry" ? "G  put down" : "G  let go";
+      if (held) {
+        if (held.to) return "";
+        if (canFill(me)) return "G  fill the jar";
+        return held.how === "carry" ? "G  put down" : "G  let go";
+      }
       const t = reachable(me, canHold);
       const heft = t && heftOf(t.kind);
-      if (heft) return `G  ${heft.how === "carry" ? "pick up" : "drag"} the ${heft.name}`;
+      if (heft)
+        return `G  ${heft.how === "carry" ? "pick up" : "drag"} the ${t.full ? "full " : ""}${heft.name}`;
       return reachable(me, (k) => SEATS.has(k)) ? "X  sit on the bench" : "";
     },
     /** Take hold of the nearest thing, or let go. Returns a message if it can't be done. */
     toggle(me: PlayerState, y: number): string | undefined {
       if (held) {
         if (held.to) return;
+        if (canFill(me)) {
+          held.thing = { ...held.thing, full: true };
+          const heft = heftOf("jar");
+          if (heft) held.pace = burden({ ...heft, kg: heft.kg + JARFUL });
+          dip = 4;
+          return "The jar is full";
+        }
         const { thing } = held;
         const p = ahead(me, armsLength(thing));
         // A shade slimmer than while dragging, so whatever fits can also be let go.
-        const floor = spotFor(p.x, p.z, y, radiusOf(thing) * 0.9);
+        const floor = spotFor(p.x, p.z, y, radiusOf(thing) * 0.9, thing);
         if (floor === undefined) return "No room to put it there";
         held.to = { ...p, y: floor, turn: me.heading + held.twist };
         if (held.how === "carry") dip = 4;
@@ -142,7 +143,7 @@ export function createHands(
       held = {
         thing: { ...thing, tone: thing.tone ?? toneAt(thing.x, thing.z) },
         how: heft.how,
-        pace: burden(heft),
+        pace: burden(thing.full ? { ...heft, kg: heft.kg + JARFUL } : heft),
         from: { x, y: thing.y, z, turn },
         lift: 0,
         twist: turn - bearing,
@@ -157,7 +158,7 @@ export function createHands(
       if (!held) return;
       if (!held.to) {
         const p = ahead(me, armsLength(held.thing));
-        const floor = spotFor(p.x, p.z, y, radiusOf(held.thing));
+        const floor = spotFor(p.x, p.z, y, radiusOf(held.thing), held.thing);
         held.to = floor === undefined ? held.from : { ...p, y: floor, turn: me.heading };
       }
       finish();
@@ -173,7 +174,7 @@ export function createHands(
     fits(me: PlayerState, y: number): boolean {
       if (held?.how !== "drag" || held.to || held.lift < 1) return true;
       const p = ahead(me, armsLength(held.thing));
-      return spotFor(p.x, p.z, y, radiusOf(held.thing)) !== undefined;
+      return spotFor(p.x, p.z, y, radiusOf(held.thing), held.thing) !== undefined;
     },
     /** Draw what's held, after she has been posed. */
     update(me: PlayerState, y: number, grip: (out: THREE.Vector3) => THREE.Vector3, dt: number) {
@@ -194,7 +195,7 @@ export function createHands(
         };
       } else {
         const p = ahead(me, armsLength(thing));
-        const floor = spotFor(p.x, p.z, y, 0) ?? y;
+        const floor = spotFor(p.x, p.z, y, 0, thing) ?? y;
         goal = { ...p, y: floor, turn: me.heading + held.twist };
       }
       const k = ease(held.lift);
@@ -204,11 +205,7 @@ export function createHands(
         start.z + (goal.z - start.z) * k,
       );
       q.setFromAxisAngle(UP, start.turn + angleDelta(start.turn, goal.turn) * k);
-      m.compose(at, q, size.setScalar(thing.scale));
-      for (const mesh of meshes) {
-        mesh.setMatrixAt(0, m);
-        mesh.instanceMatrix.needsUpdate = true;
-      }
+      view?.place(at.x, at.y, at.z, q);
       if (to && held.lift <= 0) finish();
     },
   };

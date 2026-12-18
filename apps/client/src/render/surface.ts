@@ -116,6 +116,10 @@ interface SurfaceOptions {
   followsMesh?: boolean;
   /** Vertices move by their `sway` attribute. */
   sway?: boolean;
+  /** A boat: rocks while it lies at the level of the water. */
+  bob?: boolean;
+  /** Can get wet: how high up the body, in metres, and how wet. */
+  soak?: { value: THREE.Vector2 };
   /** Lamplit from inside: glows by this much, in some houses more than others. */
   glow?: { value: number };
   /** Foliage: lit by its crown's shape from either side, and moved by the wind. */
@@ -133,6 +137,8 @@ export function surfaceMaterial(
     flat = false,
     followsMesh = false,
     sway = false,
+    bob = false,
+    soak,
     leaf = false,
     fade,
     glow,
@@ -150,6 +156,8 @@ export function surfaceMaterial(
     detail && flat && "DETAIL_FLAT",
     detail && followsMesh && "DETAIL_REST",
     sway && "SWAY",
+    bob && "BOB",
+    soak && air.isOpen && "SOAK",
     leaf && "LEAF",
     glow && "GLOW",
     fade && `FADE vec2(${fade[0].toFixed(1)}, ${fade[1].toFixed(1)})`,
@@ -167,6 +175,7 @@ export function surfaceMaterial(
   material.customProgramCacheKey = () => `surface:${air.isOpen}:${defines}`;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, surface, detailUniforms, glow && { uGlow: glow });
+    if (soak) shader.uniforms.uSoak = soak;
     addAir(shader, "vSurfacePos");
     addFirelight(shader, "vSurfacePos", "normalize(vSurfaceNormal)");
     addWeather(shader, "vSurfacePos", "vSurfaceNormal", "#include <normal_fragment_maps>");
@@ -181,6 +190,12 @@ export function surfaceMaterial(
         varying float vHome;
         uniform float uTime;
         uniform vec3 uEye;
+        #ifdef BOB
+          uniform vec4 uDeep;
+        #endif
+        #ifdef SOAK
+          varying float vTall;
+        #endif
         #ifdef SWAY
           attribute float sway;
         #endif`,
@@ -188,6 +203,17 @@ export function surfaceMaterial(
       .replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
+        #ifdef SOAK
+          vTall = position.y;
+        #endif
+        #if defined(USE_INSTANCING) && defined(BOB)
+        {
+          vec3 moored = instanceMatrix[3].xyz;
+          float afloat = step(0.001, abs(uDeep.z)) * (1.0 - smoothstep(0.08, 0.25, abs(moored.y - uDeep.x)));
+          float beat = uTime + moored.x * 0.7 + moored.z * 0.4;
+          transformed.y += afloat * (0.03 * sin(beat * 1.3) + position.x * 0.035 * sin(beat * 0.9 + 1.0) + position.z * 0.014 * sin(beat * 0.7));
+        }
+        #endif
         #ifdef SWAY
           float gust = sin(uTime * 1.3 + position.x * 0.7 + position.z * 0.5)
             + 0.4 * sin(uTime * 3.1 + position.x * 2.3 - position.z);
@@ -233,6 +259,19 @@ export function surfaceMaterial(
           vDetailNormal = vSurfaceNormal;
         #endif`,
       );
+    if (soak && air.isOpen)
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <opaque_fragment>",
+        `{
+          vec3 away = normalize(vSurfacePos - cameraPosition);
+          vec3 n = normalize(vSurfaceNormal) * (gl_FrontFacing ? 1.0 : -1.0);
+          float edge = pow(1.0 - max(dot(-away, n), 0.0), 4.0);
+          vec3 up = reflect(away, n);
+          up.y = abs(up.y) + 0.05;
+          outgoingLight += softSky(normalize(up), 0.0) * soaked * (0.006 + 0.07 * edge) * step(uDeep.y, 0.5);
+        }
+        #include <opaque_fragment>`,
+      );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
@@ -242,6 +281,11 @@ export function surfaceMaterial(
         uniform sampler2D uAo;
         uniform vec4 uAoRect;
         varying float vHome;
+        #ifdef SOAK
+          uniform vec2 uSoak;
+          varying float vTall;
+          float soaked = 0.0;
+        #endif
         #ifdef GLOW
           uniform float uGlow;
         #endif
@@ -270,6 +314,12 @@ export function surfaceMaterial(
       .replace(
         "#include <color_fragment>",
         `#include <color_fragment>
+        #ifdef SOAK
+          // Wet cloth and hair go darker, creeping a little above the waterline.
+          soaked = uSoak.y * (1.0 - smoothstep(uSoak.x - 0.02, uSoak.x + 0.1, vTall));
+          float pale = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
+          diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.72), vec3(0.6, 0.61, 0.6), smoothstep(0.3, 0.8, pale)), soaked);
+        #endif
         #ifdef DETAIL
         {
           vec3 p = vDetailPos * uDetailScale;

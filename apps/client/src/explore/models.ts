@@ -330,6 +330,18 @@ export async function loadModels(assets: Assets, renderer: THREE.WebGLRenderer) 
   const paving = boxGeometry(box([-W, W], [-0.3, 0.035], [-W, W], "#cfac7c"));
   kit.set("paving", new Map([["paving", paving]]));
 
+  // Boats rock at their moorings.
+  const afloat: Record<string, THREE.Material> = {
+    reed: surfaceMaterial(twoSided, {
+      detail: details.bark,
+      strength: 0.5,
+      round: true,
+      bob: true,
+    }),
+    wood: surfaceMaterial(tinted, { detail: details.wood, strength: 0.75, bob: true }),
+  };
+  const BOATS = new Set<string>(["quffa", "skiff"]);
+
   const models = new Map<PieceName, Part[]>();
   for (const name of Object.keys(PIECES) as PieceName[]) {
     const recipe = RECIPES[name];
@@ -361,7 +373,8 @@ export async function loadModels(assets: Assets, renderer: THREE.WebGLRenderer) 
       const isFine = hasCoarse && FINE_SURFACES.has(s) && !isPlant;
       const trim = near.has("plaster") && !isPlant ? TRIM_END[s] : undefined;
       const to = far ? NEAR : Math.min(end, trim ?? (isFine ? FINE : end));
-      parts.push({ geometry, material: material(s), from: 0, to, casts: true });
+      const from = BOATS.has(name) ? afloat : materials;
+      parts.push({ geometry, material: material(s, from), from: 0, to, casts: true });
     }
     if (isPlant && !ROCKS.has(name)) {
       const { geometry, material } = createImpostor(renderer, [...near.values()], end);

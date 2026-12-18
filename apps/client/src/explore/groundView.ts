@@ -24,6 +24,9 @@ export interface WaterUniforms {
   uSunDir: { value: THREE.Vector3 };
   uFill: { value: THREE.Color };
   uRings: { value: THREE.Vector4[] };
+  uHulls: { value: THREE.Vector4[] };
+  uHullSizes: { value: THREE.Vector3[] };
+  uHullCount: { value: number };
 }
 
 async function loadGround(renderer: THREE.WebGLRenderer) {
@@ -172,6 +175,22 @@ function groundMaterial(level: number, texture: THREE.Texture) {
           float far = length(ray);
           ray /= far;
           float level = smoothstep(0.975, 0.995, vGroundNormal.y);
+          float sunk = uDeep.x - vGroundPos.y;
+          if (uDeep.w > 0.01 && sunk > 0.0 && far < 45.0) {
+            // Ripples above gather the sun into a moving net of light on the bed.
+            vec2 q = mod(vGroundPos.xz * 2.6, 6.2831853) - 250.0;
+            vec2 i = q;
+            float net = 1.0;
+            for (int k = 0; k < 4; k++) {
+              float t = uDeep.z * 0.9 * (1.0 - 3.5 / float(k + 1));
+              i = q + vec2(cos(t - i.x) + sin(t + i.y), sin(t - i.y) + cos(t + i.x));
+              net += 1.0 / length(vec2(q.x / (sin(i.x + t) / 0.005), q.y / (cos(i.y + t) / 0.005)));
+            }
+            net = 1.17 - pow(net / 4.0, 1.4);
+            net = pow(abs(net), 8.0);
+            float show = smoothstep(0.02, 0.3, sunk) * exp(-sunk * 0.35) * smoothstep(45.0, 25.0, far);
+            outgoingLight *= 1.0 + min(net, 1.6) * 1.1 * uDeep.w * show;
+          }
           if (uWeather.y > 0.01) {
             // Rain gathers in the hollows, and the sky looks back up out of them.
             float hollow = blots(vGroundPos.xz * 0.23) * 0.7 + blots(vGroundPos.xz * 0.9) * 0.3 - groundBump.x * 0.05;
@@ -201,6 +220,20 @@ function groundMaterial(level: number, texture: THREE.Texture) {
 
 /** Where the player has stirred the water: x, z, when, and how hard. */
 const RINGS = 8;
+/** Things that sit in the water, nearest first, so it can lap round them. */
+const HULLS = 8;
+export interface Hull {
+  /** The line down its middle. */
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  radius: number;
+  /** How much it disturbs the water, 0 to 1. */
+  stir: number;
+  /** Open inside, so the water mustn't show there. */
+  isHollow: boolean;
+}
 
 /** Small waves from many directions, as slopes, repeating every few metres. */
 function waveTexture() {
@@ -260,6 +293,9 @@ function waterMaterial() {
     uSunDir: { value: new THREE.Vector3() },
     uFill: { value: new THREE.Color() },
     uRings: { value: Array.from({ length: RINGS }, () => new THREE.Vector4(0, 0, -99, 0)) },
+    uHulls: { value: Array.from({ length: HULLS }, () => new THREE.Vector4()) },
+    uHullSizes: { value: Array.from({ length: HULLS }, () => new THREE.Vector3()) },
+    uHullCount: { value: 0 },
   };
   const material = new THREE.ShaderMaterial({
     uniforms: {
@@ -272,6 +308,8 @@ function waterMaterial() {
     },
     transparent: true,
     depthWrite: false,
+    side: THREE.DoubleSide,
+    forceSinglePass: true,
     vertexShader: `
       attribute float depth;
       attribute vec2 current;
@@ -290,6 +328,9 @@ function waterMaterial() {
       uniform sampler2D uWaves;
       uniform float uTime;
       uniform vec4 uRings[${RINGS}];
+      uniform vec4 uHulls[${HULLS}];
+      uniform vec3 uHullSizes[${HULLS}];
+      uniform int uHullCount;
       ${AIR_GLSL}
       ${FIRELIGHT_GLSL}
       ${WEATHER_GLSL}
@@ -326,9 +367,38 @@ function waterMaterial() {
           slope += to / max(d, 0.05) * sin(crest * 15.0) * w * 0.6;
           stirred += w * (1.0 - smoothstep(0.0, 1.0, age));
         }
+        float lapping = 0.0, under = 0.0;
+        if (far < 70.0) for (int i = 0; i < ${HULLS}; i++) {
+          if (i >= uHullCount) break;
+          vec2 a = uHulls[i].xy, along = uHulls[i].zw - a;
+          vec2 to = p - a - along * clamp(dot(p - a, along) / max(dot(along, along), 0.0001), 0.0, 1.0);
+          float d = length(to);
+          float e = d - uHullSizes[i].x;
+          if (uHullSizes[i].z > 0.5 && e < -0.1) discard;
+          if (e > 2.5) continue;
+          e = max(e, 0.0);
+          float stir = uHullSizes[i].y;
+          slope += to / max(d, 0.05) * sin(e * 13.0 - uTime * 3.4) * exp(-e * 2.4) * (0.1 + 0.3 * stir);
+          // Water piles up where the current meets it and trails off behind.
+          float behind = 1.0 + 0.8 * dot(to / max(d, 0.05), vCurrent);
+          lapping += (1.0 - smoothstep(0.0, (0.07 + 0.22 * stir) * max(behind, 0.2), e)) * (0.45 + 0.55 * stir);
+          under += exp(-e * 4.5);
+        }
         if (uWeather.x > 0.01 && far < 50.0) slope += dropRings(p, uTime) * 0.45 * (1.0 - smoothstep(25.0, 50.0, far));
         vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
         vec3 view = (cameraPosition - vPos) / far;
+        if (uDeep.y > 0.5) {
+          // From below: the whole sky squeezed into a round window overhead, murk beyond it.
+          vec3 up = refract(-view, -n, 1.33);
+          float open = step(0.001, dot(up, up));
+          float clear = open * smoothstep(0.0, 0.35, dot(up, n));
+          up = normalize(vec3(up.x, max(up.y, 0.05), up.z));
+          vec3 above = softSky(up, 0.0) * 0.85 + uSun * pow(max(dot(up, uSunDir), 0.0), 220.0) * 2.0;
+          vec3 c = mix(uDeepTint * (1.0 + 2.0 * broad.z), above, clear);
+          c += uDeepTint * stirred * 2.0;
+          gl_FragColor = vec4(throughAir(c, vPos), 1.0);
+          return;
+        }
         float facing = max(dot(view, n), 0.02);
         float mirror = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
         vec3 bounce = reflect(-view, n);
@@ -340,7 +410,9 @@ function waterMaterial() {
         // Silt: green-gold where sun reaches the bed, deep teal over depth.
         vec3 body = mix(vec3(0.15, 0.19, 0.11), vec3(0.012, 0.066, 0.075), smoothstep(0.2, 3.2, vDepth));
         body += vec3(0.03, 0.05, 0.03) * max(0.0, broad.z + mid.z);
-        vec3 c = mix(body * light, sky, mirror);
+        // A hull shades the water beside it and blocks some of the sky.
+        under = min(under, 1.0);
+        vec3 c = mix(body * light * (1.0 - 0.45 * under), sky * (1.0 - 0.5 * under), mirror);
         float glint = max(dot(bounce, uSunDir), 0.0);
         c += uSun * (pow(glint, 700.0) * 5.0 + pow(glint, 90.0) * 0.1);
         c += firelight(vPos + vec3(0.0, 0.1, 0.0), n) * (0.05 + mirror * 0.5);
@@ -350,7 +422,7 @@ function waterMaterial() {
         float lace = smoothstep(-0.02, 0.3, fine.z * 0.7 + tiny.z * 0.9 + mid.z * 0.3);
         float foam = (1.0 - smoothstep(lap * 0.35, max(lap, 0.01), vDepth)) * lace * 0.5;
         foam += smoothstep(0.3, 0.46, mid.z + fine.z * 0.6) * 0.16 * length(vCurrent) * calm;
-        foam = clamp(foam + stirred * 0.5 * lace, 0.0, 0.85);
+        foam = clamp(foam + stirred * 0.5 * lace + min(lapping, 1.0) * (0.25 + 0.75 * lace), 0.0, 0.85);
         c = mix(c, light * 0.62, foam);
         // Clear enough to see the bed near the bank; murky by a man's depth.
         float murk = 1.0 - exp(-max(vDepth, 0.0) * 2.1);
@@ -490,6 +562,17 @@ export async function createGroundView(
       const rings = water.uniforms.uRings.value;
       const oldest = rings.shift();
       if (oldest) rings.push(oldest.set(x, z, surface.uTime.value, strength));
+    },
+    /** What is sitting in the water near the player. */
+    float(hulls: readonly Hull[]) {
+      const { uHulls, uHullSizes, uHullCount } = water.uniforms;
+      uHullCount.value = Math.min(HULLS, hulls.length);
+      for (let i = 0; i < uHullCount.value; i++) {
+        const h = hulls[i];
+        if (!h) break;
+        uHulls.value[i]?.set(h.ax, h.az, h.bx, h.bz);
+        uHullSizes.value[i]?.set(h.radius, h.stir, Number(h.isHollow));
+      }
     },
     /** Squares still to come for this view. */
     get waiting() {

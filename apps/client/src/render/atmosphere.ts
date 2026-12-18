@@ -31,8 +31,13 @@ export const air = {
     uAir: { value: new THREE.Vector4(0.0004, 0, 0, 4900) },
     uAirSunDir: { value: new THREE.Vector3(0, 1, 0) },
     uAirSun: { value: new THREE.Color() },
+    /** The nearest water: its level, whether the eye is under it, time, and sun on its bed. */
+    uDeep: { value: new THREE.Vector4(0, 0, 0, 0) },
+    /** The colour deep water turns everything. */
+    uDeepTint: { value: new THREE.Color() },
   },
 };
+export const addAirUniforms = () => ({ ...air.uniforms });
 
 const SKY_UV = `
   vec2 skyUv(vec3 d) {
@@ -42,6 +47,8 @@ export const AIR_GLSL = `
   uniform sampler2D uAirSky, uAirHaze;
   uniform vec4 uAir;
   uniform vec3 uAirSunDir, uAirSun;
+  uniform vec4 uDeep;
+  uniform vec3 uDeepTint;
   ${SKY_UV}
   vec3 softSky(vec3 d, float lod) { return textureLod(uAirSky, skyUv(d), lod).rgb; }
   vec3 hazeFrom(vec3 d) { return textureLod(uAirHaze, skyUv(d), 0.0).rgb; }
@@ -49,6 +56,12 @@ export const AIR_GLSL = `
     vec3 ray = p - cameraPosition;
     float far = length(ray);
     vec3 d = ray / max(far, 0.001);
+    if (uDeep.y > 0.5) {
+      // Under water: red goes first, then everything fades into the murk.
+      float wet = p.y > uDeep.x ? far * clamp((uDeep.x - cameraPosition.y) / max(ray.y, 0.001), 0.0, 1.0) : far;
+      vec3 murk = uDeepTint * (0.75 + 0.5 * d.y) * exp(-max(uDeep.x - cameraPosition.y, 0.0) * 0.1);
+      return mix(murk, c * exp(-wet * vec3(0.085, 0.022, 0.03)), exp(-wet * 0.105));
+    }
     // Mist thins out with height; this is its exact sum along the line of sight.
     const float TALL = 16.0;
     float climb = ray.y / TALL;

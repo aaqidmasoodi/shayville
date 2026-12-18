@@ -8,30 +8,36 @@ import {
 } from "../game/controller";
 import { daylightAt, nextPrayer, PRAYERS, prayerAt, wrapHour } from "../game/daylight";
 import { createDoubleTap, type Flight, stepFlight } from "../game/flight";
-import { readEdits } from "../game/holding";
+import { draftOf } from "../game/floating";
+import { heftOf, readEdits } from "../game/holding";
 import { isRunning, moveIntentFromKeys, trackHeldKeys } from "../game/input";
 import { createFixedStepper } from "../game/loop";
 import { createMoves } from "../game/moves";
 import { hasRoom, pushOut, raycastObstacles, topUnder } from "../game/obstacles";
 import { EYE_HEIGHT, HEADROOM } from "../game/stance";
+import { FLOAT, isUnder, type Waters } from "../game/swimming";
 import { easeWeather, WEATHERS, type WeatherName, weatherAt } from "../game/weather";
 import { createHud } from "../hud";
 import { loadAssets } from "../render/assets";
 import { air, createAtmosphere } from "../render/atmosphere";
+import { createBeams } from "../render/beams";
 import { createFires } from "../render/fire";
 import { type Clearance, createFollowCamera } from "../render/followCamera";
 import { LOOKS, lookNamed } from "../render/looks";
 import { createPost } from "../render/post";
 import { createQualityGovernor } from "../render/quality";
+import { createSplashes } from "../render/splash";
 import { createSunlight } from "../render/sunlight";
 import { surface } from "../render/surface";
 import { createTownsperson } from "../render/townsperson";
 import { createWeather } from "../render/weather";
 import type { Land } from "../worldgen/land";
 import { seedFromText } from "../worldgen/noise";
+import { shapeOf, type Thing } from "../worldgen/pieces";
 import { gap } from "../worldgen/places";
 import { createWorld } from "../worldgen/world";
-import { createGroundView, VIEW } from "./groundView";
+import { createDrifting } from "./drift";
+import { createGroundView, type Hull, VIEW } from "./groundView";
 import { createGrower } from "./grower";
 import { createHands } from "./hands";
 import { loadModels, windowGlow } from "./models";
@@ -44,7 +50,7 @@ const DAY_MINUTES = 48;
 /** Seconds to bring on the next prayer time by hand. */
 const SKIP_SECONDS = 7;
 const SHADOW_REACH = 100;
-/** Deeper than this and you'd be swimming. */
+/** As deep as she can go with her hands full. */
 const WADE = 1.05;
 /** Steepest climb, as rise over run. */
 const CLIMB = 1.15;
@@ -105,6 +111,8 @@ const sky = await createAtmosphere(renderer);
 scene.add(sky.dome);
 const fires = createFires(scene);
 const precipitation = createWeather(scene);
+const splashes = createSplashes(scene);
+const beams = createBeams(scene);
 
 const assets = await loadAssets(renderer);
 const grower = createGrower(world.seed);
@@ -131,14 +139,22 @@ const remember = (key: string, value: string) => {
 /** What has been moved in this world, kept in this browser. */
 const EDITS_KEY = `shayville-edits:${name}`;
 const models = await loadModels(assets, renderer);
-const things = createThingsView(
-  scene,
-  models,
-  grower,
-  onCaster,
-  sun.redraw,
-  readEdits(remembered(EDITS_KEY)),
-);
+const saved = readEdits(remembered(EDITS_KEY));
+const watersAt = (x: number, z: number): Waters => {
+  const { waterLevel, current } = world.surfaceAt(x, z);
+  return { level: waterLevel, bed: world.heightAt(x, z), current: current ?? [0, 0] };
+};
+/** Saved things that were left floating go back to floating, not into the ground. */
+const isLoose = (t: Thing) => {
+  const { level, bed } = watersAt(t.x, t.z);
+  const draft = draftOf(t);
+  const isAtSurface = draft !== undefined && Math.abs(t.y - level + draft) < 0.2;
+  return isAtSurface && level - bed > draft + 0.05;
+};
+const things = createThingsView(scene, models, grower, onCaster, sun.redraw, {
+  removed: saved.removed,
+  added: saved.added.filter((t) => !isLoose(t)),
+});
 const ground = await createGroundView(scene, renderer, grower, (mesh, isNew) => {
   onCaster(mesh, isNew);
   sun.redraw();
@@ -149,32 +165,42 @@ sun.addMover(character.root);
 
 let bridges = world.bridgesNear(at[0] ?? 0, at[1] ?? 0);
 let bridgesFor = "";
-/** Height of whatever you would stand on here. */
-function footing(x: number, z: number) {
+/** A deck this far above your feet is over your head, not under them. */
+const DECK_REACH = 0.75;
+/** Height of whatever you would stand on here, with your feet at `y`. */
+function footing(x: number, z: number, y = Number.POSITIVE_INFINITY) {
   const cell = `${Math.floor(x / 200)},${Math.floor(z / 200)}`;
   if (cell !== bridgesFor) {
     bridgesFor = cell;
     bridges = world.bridgesNear(x, z);
   }
   const height = world.heightAt(x, z);
-  const deck = world.deckAt(x, z, bridges);
-  return Math.max(height, deck ?? height, things.deckAt(x, z) ?? height);
+  const deck = Math.max(world.deckAt(x, z, bridges) ?? height, things.deckAt(x, z) ?? height);
+  return deck > height && deck <= y + DECK_REACH ? deck : height;
 }
 /** How high you can step up onto planks. */
 const STEP_UP = 0.6;
 
 const settle: Settle = (to, from) => {
-  const y = footing(from.x, from.z);
   const { body } = moves;
+  const y = footing(from.x, from.z, body.y);
+  const isSwimming = body.stance === "swim";
   const feetAt = Math.max(y, body.y);
   const canStand = (p: { x: number; z: number }) => {
-    const next = footing(p.x, p.z);
+    const next = footing(p.x, p.z, body.y);
+    const deck = things.deckAt(p.x, p.z);
+    // Planks at head height stop you; swimming, you pass under them.
+    if (deck !== undefined && deck > next && deck < body.y + HEADROOM[body.stance]) return false;
+    const { waterLevel } = world.surfaceAt(p.x, p.z);
     const run = Math.hypot(p.x - from.x, p.z - from.z);
     const rise = next - y;
     const isPlank = rise < STEP_UP && things.deckAt(p.x, p.z) === next;
     const isCleared = body.isAloft && next < body.y;
-    if (rise > run * CLIMB + 0.02 && rise > 0.03 && !isPlank && !isCleared) return false;
-    const { waterLevel } = world.surfaceAt(p.x, p.z);
+    // Water bears you up the steepest bank, as far as its edge.
+    const isBuoyed = (isSwimming || waterLevel - y > 0.1) && next < waterLevel + 0.3;
+    if (rise > run * CLIMB + 0.02 && rise > 0.03 && !isPlank && !isCleared && !isBuoyed)
+      return false;
+    if (!hands.grip) return true;
     // Always allowed to move towards the shallows, so nobody gets stuck.
     return waterLevel - next < WADE || next >= y;
   };
@@ -186,11 +212,23 @@ const settle: Settle = (to, from) => {
   return canStand(alongX) ? alongX : canStand(alongZ) ? alongZ : { x: from.x, z: from.z };
 };
 
+/** Deep enough that the view goes under with her. */
+let isDiving = false;
 const clearance: Clearance = (from, dir, limit) => {
   let free = raycastObstacles(from, dir, limit, things.near(from.x, from.z), 0.3);
   for (let d = 0.6; d < free; d += 0.6) {
-    const floor = world.heightAt(from.x + dir.x * d, from.z + dir.z * d) + 0.35;
-    if (from.y + dir.y * d < floor) free = d - 0.5;
+    const x = from.x + dir.x * d;
+    const z = from.z + dir.z * d;
+    const y = from.y + dir.y * d;
+    const { waterLevel } = world.surfaceAt(x, z);
+    const bed = world.heightAt(x, z);
+    // The view stays on her side of the surface: above it, or under it when she dives.
+    const isWet = waterLevel > bed;
+    const isAbove = from.y > waterLevel + 0.2;
+    const isBelow = from.y < waterLevel - 0.2;
+    const floor = Math.max(bed + 0.35, isWet && isAbove && !isDiving ? waterLevel + 0.25 : bed);
+    const roof = isWet && isBelow && isDiving ? waterLevel - 0.12 : Number.POSITIVE_INFINITY;
+    if (y < floor || y > roof) free = d - 0.5;
   }
   return Math.max(0.4, free);
 };
@@ -218,7 +256,7 @@ const quality = createQualityGovernor();
 const held = trackHeldKeys(window);
 /** What's under her feet: the ground, planks, or the top of something low enough to step on. */
 const underfoot = (x: number, z: number, y: number) =>
-  Math.max(footing(x, z), topUnder({ x, z }, y, things.near(x, z)) ?? Number.NEGATIVE_INFINITY);
+  Math.max(footing(x, z, y), topUnder({ x, z }, y, things.near(x, z)) ?? Number.NEGATIVE_INFINITY);
 /** Where her feet go when she gets up from a bench: in front of it. */
 const SEAT_EXIT = 0.55;
 const moves = createMoves(held, (height) => {
@@ -227,24 +265,70 @@ const moves = createMoves(held, (height) => {
   const at = { x: x + Math.sin(state.heading) * out, z: z + Math.cos(state.heading) * out };
   return hasRoom(at, moves.body.y, height, PLAYER_RADIUS, things.near(at.x, at.z));
 });
+const save = () => {
+  const { removed, added } = things.edits;
+  remember(EDITS_KEY, JSON.stringify({ removed, added: [...added, ...drifting.things] }));
+};
+const drifting = createDrifting(
+  scene,
+  models,
+  watersAt,
+  things.near,
+  (t) => {
+    things.put(t);
+    save();
+  },
+  (t, level) => {
+    splashes.burst(t.x, level, t.z, 0.3);
+    ground.stir(t.x, t.z, 0.9);
+  },
+);
+for (const t of saved.added) if (isLoose(t)) drifting.add(t);
+// Wherever things have floated to by the time you leave is where you'll find them.
+window.addEventListener("pagehide", () => {
+  if (drifting.things.length) save();
+});
 const hands = createHands(
   scene,
   models,
   {
-    around: things.around,
-    take: things.take,
+    *around(x, z, reach) {
+      yield* drifting.around(x, z, reach);
+      yield* things.around(x, z, reach);
+    },
+    take(t) {
+      if (!drifting.take(t)) things.take(t);
+    },
     put(t) {
-      things.put(t);
-      remember(EDITS_KEY, JSON.stringify(things.edits));
+      const { level, bed } = watersAt(t.x, t.z);
+      const deck = things.deckAt(t.x, t.z);
+      const isOnDeck = deck !== undefined && Math.abs(deck - t.y) < 0.1;
+      if (level - bed > 0.3 && !isOnDeck) drifting.add(t);
+      else things.put(t);
+      save();
     },
   },
-  (x, z, y, radius) => {
-    const floor = underfoot(x, z, y);
-    const isLevel = Math.abs(floor - y) < 0.7 && world.surfaceAt(x, z).waterLevel - floor < 0.3;
+  (x, z, y, radius, thing) => {
+    const { level, bed } = watersAt(x, z);
+    const solid = underfoot(x, z, y);
+    const isOverWater = solid < level - 0.3;
+    const draft = draftOf(thing);
+    // In water it goes in at the surface and finds its own depth from there.
+    const floor = isOverWater ? Math.max(bed, level - (draft ?? 0.3)) : solid;
+    const isCarried = heftOf(thing.kind)?.how === "carry";
+    const isLevel = Math.abs(floor - y) < (isOverWater ? 1.5 : 0.7);
+    if (isOverWater && !isCarried && draft === undefined && radius) return undefined;
     if (!radius) return floor;
     return isLevel && hasRoom({ x, z }, floor - 0.35, 1, radius, things.near(x, z))
       ? floor
       : undefined;
+  },
+  (x, z) => {
+    const { level, bed } = watersAt(x, z);
+    if (level - bed > 0.12 && moves.body.y < level) return true;
+    for (const t of things.around(x, z, 2.6))
+      if (t.kind === "well" || t.kind === "fountain") return true;
+    return false;
   },
   (mesh, isNew) => (isNew ? sun.addMover(mesh) : sun.removeMover(mesh)),
 );
@@ -285,6 +369,32 @@ function slide(dt: number) {
     heading: state.heading + turn * k,
   };
   if (!glide.isSeat && Math.hypot(glide.x - state.x, glide.z - state.z) < 0.04) glide = undefined;
+  return true;
+}
+/** From the water, planks just ahead to haul out on to. */
+function ledgeAhead() {
+  const { body } = moves;
+  if (body.stance !== "swim") return undefined;
+  const { level } = watersAt(state.x, state.z);
+  if (isUnder(body, level)) return undefined;
+  const sin = Math.sin(state.heading);
+  const cos = Math.cos(state.heading);
+  for (const d of [0.5, 0.8, 1.1]) {
+    const deck = things.deckAt(state.x + sin * d, state.z + cos * d);
+    if (deck === undefined || deck < level || deck > level + 1) continue;
+    const inward = d + 0.45;
+    return { x: state.x + sin * inward, z: state.z + cos * inward, y: deck };
+  }
+  return undefined;
+}
+function haulOut() {
+  const ledge = ledgeAhead();
+  if (!ledge) return false;
+  const { level } = watersAt(state.x, state.z);
+  splashes.burst(state.x, level, state.z, 0.35);
+  glide = { x: ledge.x, z: ledge.z, heading: state.heading, isSeat: false };
+  moves.place(ledge.y);
+  sinceWater = 0;
   return true;
 }
 const stepper = createFixedStepper(STEP);
@@ -379,9 +489,12 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "KeyF" || (e.code === "Space" && doubleTap(e.timeStamp))) {
     if (flight) land();
     else takeOff();
+  } else if (e.code === "Space" && !flight && haulOut()) {
+    // Out of the water and on to the planks.
   } else if (!flight && !(e.code === "KeyX" && !hands.isDragging && pressSit()))
     moves.press(e.code, hands.isDragging);
-  if (e.code === "KeyG" && !flight && !moves.body.isAloft && !glide) {
+  const isFree = !moves.body.isAloft && moves.body.stance !== "swim" && !glide;
+  if (e.code === "KeyG" && !flight && isFree) {
     if (moves.body.stance !== "stand") moves.press("Space");
     const trouble = hands.toggle(state, moves.body.y);
     if (trouble) announce(trouble);
@@ -421,6 +534,12 @@ function announce(text: string) {
   where.textContent = text;
   toldAt = performance.now() + 1200;
 }
+let hasDived = false;
+function hintNow() {
+  if (moves.body.stance !== "swim") return hands.hint(state);
+  if (ledgeAhead()) return "Space  climb out";
+  return hasDived ? "" : "Hold C to dive, Space to come up";
+}
 function tell(x: number, z: number, now: number) {
   if (now - toldAt < 400) return;
   toldAt = now;
@@ -430,7 +549,7 @@ function tell(x: number, z: number, now: number) {
   const away = Math.round(Math.hypot(x, z) / 10) * 10;
   const spot = place ? `${place.name}, ${land.toLowerCase()}` : land;
   where.textContent = away > 60 ? `${spot} · ${away} m from camp` : spot;
-  hint.textContent = flight ? "" : hands.hint(state);
+  hint.textContent = flight ? "" : hintNow();
   history.replaceState(
     null,
     "",
@@ -445,16 +564,144 @@ let time = 0;
 feet.set(state.x, 0, state.z);
 let conditions = weatherNow();
 
-/** Ripples where the player walks through water. */
+/** Seconds since she was last in the water. */
+let sinceWater = 999;
 let sinceRing = 0;
-function wade(dt: number) {
-  if (flight) return;
-  const depth = world.surfaceAt(feet.x, feet.z).waterLevel - feet.y;
+let sinceBubble = 0;
+let sinceDrip = 0;
+let swimLift = 0;
+const DRY_SECONDS = 80;
+const hulls: Hull[] = [];
+const breathBar = byId("breath");
+const mouth = new THREE.Vector3();
+
+/** Everything water does around her: ripples, spray, bubbles, wet clothes, lapping at boats. */
+function wet(dt: number) {
+  const { level, bed } = watersAt(feet.x, feet.z);
+  const { uDeep, uDeepTint } = air.uniforms;
+  const isNear = level - bed > 0.02 || world.surfaceAt(feet.x, feet.z).toWater < 45;
+  const isEyeUnder = !flight && isDiving && follow.camera.position.y < level;
+  const { uSun, uSunDir, uFill } = ground.water;
+  const sunshine = isNear ? Math.min(1, uSun.value.g * 0.3) : 0;
+  uDeep.value.set(isNear ? level : -1e4, Number(isEyeUnder), time, sunshine);
+  uDeepTint.value
+    .copy(uSun.value)
+    .multiplyScalar(Math.max(0.15, uSunDir.value.y) * 0.32)
+    .add(uFill.value);
+  const { r, g, b } = uDeepTint.value;
+  uDeepTint.value.setRGB(r * 0.08, g * 0.27, b * 0.27);
+  beams.update(isEyeUnder, sunshine, uSun.value, uSunDir.value, time);
+
+  hulls.length = 0;
+  if (flight) {
+    ground.float(hulls);
+    breathBar.style.opacity = "0";
+    return;
+  }
+  const { body } = moves;
+  const isSwimming = body.stance === "swim";
+  const depth = level - feet.y;
   const speed = Math.hypot(state.vx, state.vz);
-  sinceRing += dt * (0.35 + speed * 0.9);
-  if (depth < 0.05 || sinceRing < 1) return;
-  sinceRing = 0;
-  ground.stir(feet.x, feet.z, 0.25 + Math.min(1, speed * 0.2));
+  const under = isUnder(body, level);
+  if (under) hasDived = true;
+  const along = [state.vx, state.vz] as const;
+
+  const impact = moves.takeSplash();
+  if (impact > 0.5) {
+    const force = Math.min(1.5, impact / 6);
+    splashes.burst(feet.x, level, feet.z, force, along);
+    for (let i = 0; i < 2; i++) ground.stir(feet.x, feet.z, 0.8 + force);
+    if (isSwimming) splashes.bubbles(feet.x, level - 1, feet.z, 1, 30);
+  }
+  sinceRing += dt * (0.35 + speed * (isSwimming ? 1.3 : 0.9));
+  if (depth > 0.05 && !under && sinceRing >= 1) {
+    sinceRing = 0;
+    ground.stir(feet.x, feet.z, 0.25 + Math.min(1, speed * 0.25));
+    const ahead = isSwimming ? 0.45 : 0.1;
+    if (speed > 0.8)
+      splashes.burst(
+        feet.x + Math.sin(state.heading) * ahead,
+        level,
+        feet.z + Math.cos(state.heading) * ahead,
+        Math.min(0.3, speed * 0.06),
+        along,
+      );
+  }
+  sinceBubble += dt * (0.5 + speed);
+  if (under && sinceBubble > 1.1) {
+    sinceBubble = 0;
+    character.mouth(mouth);
+    const count = 3 + Math.round(Math.random() * 5);
+    splashes.bubbles(mouth.x, mouth.y, mouth.z, level - mouth.y, count);
+  }
+
+  // Clothes soak to the waterline at once and dry slowly, dripping to begin with.
+  const { soak } = character;
+  if (depth > 0.05) {
+    const line = isSwimming ? (under ? 2 : 1.5) : depth;
+    soak.set(Math.max(soak.y > 0.05 ? soak.x : 0, line), 1);
+    sinceWater = 0;
+  } else {
+    sinceWater += dt;
+    soak.y = Math.max(0, soak.y - dt / DRY_SECONDS);
+    sinceDrip += dt * Math.max(0, 14 - sinceWater);
+    if (soak.y > 0.1 && sinceDrip > 1) {
+      sinceDrip = 0;
+      const a = Math.random() * Math.PI * 2;
+      const tall = Math.min(soak.x, 0.2 + Math.random() * 0.7);
+      splashes.drip(feet.x + Math.cos(a) * 0.2, feet.y + tall, feet.z + Math.sin(a) * 0.2);
+    }
+  }
+  breathBar.style.opacity = under || body.breath < 0.98 ? "1" : "0";
+  breathBar.style.setProperty("--left", String(body.breath));
+  breathBar.dataset.low = String(body.breath < 0.25);
+
+  if (depth > 0.03 && !under) {
+    const reach = isSwimming ? Math.min(0.75, speed * 0.6) : 0;
+    const sin = Math.sin(state.heading) * reach;
+    const cos = Math.cos(state.heading) * reach;
+    hulls.push({
+      ax: feet.x + sin * 0.6,
+      az: feet.z + cos * 0.6,
+      bx: feet.x - sin,
+      bz: feet.z - cos,
+      radius: isSwimming || depth > 0.5 ? 0.2 : 0.11,
+      stir: Math.min(1, speed * 0.45),
+      isHollow: false,
+    });
+  }
+  if (isNear) for (const t of boatsNear()) hulls.push(hullOf(t));
+  ground.float(hulls);
+}
+/** Moored boats are looked up now and then, since they stay put. */
+let boats: Thing[] = [];
+let boatsAt = -9;
+function* boatsNear() {
+  yield* drifting.around(feet.x, feet.z, 40);
+  if (time - boatsAt > 0.8) {
+    boatsAt = time;
+    const away = (t: Thing) => Math.hypot(t.x - feet.x, t.z - feet.z);
+    boats = [...things.around(feet.x, feet.z, 55)]
+      .filter((t) => t.kind === "quffa" || t.kind === "skiff")
+      .filter((t) => Math.abs(t.y - watersAt(t.x, t.z).level) < 0.1)
+      .sort((a, b) => away(a) - away(b));
+  }
+  yield* boats;
+}
+function hullOf({ kind, x, z, turn, scale }: Thing): Hull {
+  const half = kind === "skiff" ? 1.8 : 0;
+  const { hx, hz } = shapeOf(kind);
+  const sin = Math.sin(turn) * half;
+  const cos = Math.cos(turn) * half;
+  return {
+    ax: x - sin,
+    az: z - cos,
+    bx: x + sin,
+    bz: z + cos,
+    radius: kind === "quffa" ? 1.2 : kind === "skiff" ? 0.5 : Math.min(hx, hz) * scale * 0.75,
+    stir: 0.12,
+    isHollow: kind === "quffa" || kind === "skiff",
+  };
 }
 
 function frame(dt: number, now: number) {
@@ -463,7 +710,10 @@ function frame(dt: number, now: number) {
   for (let i = 0; i < steps && !flight; i++) {
     previous = state;
     footBefore = moves.body.y;
-    const { intent, pace } = moves.step(underfoot(state.x, state.z, moves.body.y), STEP);
+    const waters = watersAt(state.x, state.z);
+    const floor = underfoot(state.x, state.z, moves.body.y);
+    const { intent, pace } = moves.step(floor, STEP, waters);
+    drifting.step({ ...state, y: moves.body.y }, STEP);
     if (slide(STEP)) continue;
     const heading = hands.step(state, STEP);
     const facing = hands.isDragging ? follow.yaw + Math.PI : undefined;
@@ -479,6 +729,12 @@ function frame(dt: number, now: number) {
     // Something dragged stops her where it would hit a wall.
     const { x, z } = state;
     state = hands.fits(next, moves.body.y) ? next : { x, z, vx: 0, vz: 0, heading };
+    if (moves.body.stance === "swim") {
+      // The current takes her along; her own speed stays hers.
+      const [cx, cz] = waters.current;
+      const carry = 0.35 * STEP;
+      state = { ...state, ...settle({ x: state.x + cx * carry, z: state.z + cz * carry }, state) };
+    }
   }
   const a = stepper.alpha;
   const drawn: PlayerState = {
@@ -496,11 +752,24 @@ function frame(dt: number, now: number) {
   } else {
     // Feet meet the ground exactly; only sharp edges like a bridge's end are eased.
     const { body } = moves;
-    if (body.isAloft) footY = footBefore + (body.y - footBefore) * a;
-    else {
+    const isSwimming = body.stance === "swim";
+    if (body.isAloft || isSwimming) {
+      const y = footBefore + (body.y - footBefore) * a;
+      footY = isSwimming ? footY + (y - footY) * (1 - Math.exp(-22 * dt)) : y;
+    } else {
       const floor = underfoot(drawn.x, drawn.z, body.y);
-      footY += (floor - footY) * (1 - Math.exp(-30 * dt));
+      // Climbing out of water takes a moment.
+      const rate = sinceWater < 0.7 && floor > footY + 0.05 ? 7 : 30;
+      footY += (floor - footY) * (1 - Math.exp(-rate * dt));
     }
+    const { level } = watersAt(drawn.x, drawn.z);
+    const speed = Math.hypot(state.vx, state.vz);
+    const isDeepDown = isSwimming && isUnder(body, level);
+    isDiving = isSwimming && level - body.y > FLOAT + 0.55;
+    // Swimming along the top she lies flat, so she rides higher to keep her face out.
+    const lifted = isSwimming && !isDeepDown ? 0.3 * Math.min(1, speed / 0.4) : 0;
+    swimLift += (lifted - swimLift) * (1 - Math.exp(-5 * dt));
+    const pitch = Math.max(-0.9, Math.min(1, -Math.atan2(body.rise, speed + 0.5)));
     const ahead = { x: Math.sin(drawn.heading) * 0.6, z: Math.cos(drawn.heading) * 0.6 };
     const isLying = body.stance === "lie";
     const motion = moves.motion(state, {
@@ -513,13 +782,18 @@ function frame(dt: number, now: number) {
             1.2,
           )
         : 0,
+      pitch: isDeepDown ? pitch : 0,
     });
     motion.impact = Math.max(motion.impact, hands.takeDip());
-    character.root.position.y = footY;
+    const bob = isSwimming && !isDeepDown ? 0.025 * Math.sin(time * 1.7) : 0;
+    character.root.position.y = footY + swimLift + bob;
     character.update(drawn, dt, motion);
     character.root.updateMatrixWorld(true);
     hands.update(drawn, footY, character.grip, dt);
-    follow.update(drawn, dt, footY, EYE_HEIGHT[body.stance], motion.lean);
+    drifting.update(drawn, a, time);
+    // Until she dives the view rides above the waves, whatever she does in them.
+    const seenAt = isSwimming && !isDiving ? Math.max(footY, level - 0.95) : footY;
+    follow.update(drawn, dt, seenAt, EYE_HEIGHT[body.stance], motion.lean);
     // Pressed against a wall, the camera sits inside your head: see through your eyes.
     character.root.visible = follow.distance > 1.3;
     feet.set(drawn.x, footY, drawn.z);
@@ -559,8 +833,9 @@ function frame(dt: number, now: number) {
     .setRGB(...day.skyFill)
     .multiplyScalar(0.16 * day.fillIntensity + 0.05 * shine);
   fires.update(things.fires(), feet, time, Math.max(day.lamps, storm * 0.75), smokeLight, rain);
-  precipitation.update(conditions, time, smokeLight.multiplyScalar(2.2));
-  wade(dt);
+  splashes.update(time, smokeLight.multiplyScalar(2.2));
+  precipitation.update(conditions, time, smokeLight);
+  wet(dt);
 
   grower.deliver(3);
   ground.update(eye);
@@ -617,7 +892,17 @@ if (import.meta.env.DEV)
       moves,
       hands,
       things,
+      drifting,
+      world,
+      air,
       wear: (id: string) => wear(lookNamed(id)),
+      /** Put her somewhere, for tests. */
+      stand(x: number, z: number, heading: number, y = footing(x, z)) {
+        state = { x, z, vx: 0, vz: 0, heading };
+        previous = state;
+        moves.place(y);
+        footY = footBefore = y;
+      },
       character,
       sun,
     },

@@ -92,6 +92,28 @@ progress belongs to each player; the world is shared, friends can join any chapt
 some doors need two people or two different crafts. Unlocks are knowledge: recipes,
 crafts, mounts and ways to travel.
 
+**What keeps people playing** (researched December 2026). Not one trick but four, working
+together:
+
+1. _Loops that feed each other._ Doing a thing gives you what you need for the next thing:
+   water, crops, food, coins, better tools, more land.
+2. _Goals that overlap._ Something always finishes in a minute, something this evening,
+   something this week, and never all at once. There is always a "just one more".
+3. _Getting better, choosing, belonging._ Studies of players (Ryan, Rigby and Przybylski,
+   2006) found that feeling capable, free to choose and connected to others predicts both
+   enjoyment and wanting to come back.
+4. _Certain work, uncertain extras._ A field always yields; now and then a melon is huge or
+   the net brings up something old. The surprise sits on top of a fair reward, and nobody
+   pays for a chance at it.
+
+We don't use the harmful half of the same toolbox: no streaks that punish a missed day, no
+paid chance, no near-misses, no timers sold back to the player. Crops wait for you. Every
+evening has a natural place to stop.
+
+**One day by the river** is the loop every system must plug into: drink and fill a jar,
+water the field, fish while it grows, cook and eat, sell what's left, buy seed or a better
+tool, sleep. Hunger and thirst reward being looked after; they never kill.
+
 **Time.** The day follows Fajr, Dhuhr, Asr, Maghrib and Isha, set by the sun's position.
 Light, crowds, shops and activities change with each. Prayer is never a chore, a score or
 a penalty.
@@ -112,7 +134,15 @@ companions and angels never appear as characters.
   - [ ] Five to ten times the detail in trees, rocks, ground and buildings
   - [ ] A detailed underground you can go down into: caves, mines, qanats, buried halls
   - [ ] Creative mode: place, move, turn and delete things by dragging, and save the result
-- [ ] Then systems: animals, people, transport, combat, weapons
+- [x] Carry, drag and keep what you move
+- [x] Living water: swim, dive, float, sink, splash, fill a jar
+- [ ] **One day by the river** (next):
+  - [ ] Belt and bag, with weight
+  - [ ] Plough, sow, water, harvest; dig channels from the river
+  - [ ] First villagers, with a day of their own
+  - [ ] Eat, drink, cook, sleep
+  - [ ] Fishing, rowing, and a market that buys
+- [ ] Then: animals, transport, combat, weapons, the underground
 - [ ] First test: create a world, a friend joins, build a small house together, come back
       tomorrow and it's still there
 - [ ] Chat and emotes

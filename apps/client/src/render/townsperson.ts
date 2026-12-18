@@ -4,6 +4,9 @@ import type { Motion } from "../game/moves";
 import type { Assets } from "./assets";
 import { surfaceMaterial } from "./surface";
 
+/** The height her hips turn about when she dives. */
+const HIPS = 0.95;
+
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 const damp = (from: number, to: number, rate: number, dt: number) =>
   from + (to - from) * (1 - Math.exp(-rate * dt));
@@ -16,6 +19,8 @@ export function createTownsperson({ person, details }: Assets) {
   const tilt = new THREE.Group();
   root.add(tilt);
   tilt.add(person.scene);
+  /** How far up she is wet, and how wet. */
+  const soak = { value: new THREE.Vector2(0, 0) };
 
   // Ground speeds of the walk, run, creep, crawl and push clips, measured when the model was built.
   let speeds = [0.94, 2.8, 0.65, 0.42, 0.29];
@@ -32,7 +37,7 @@ export function createTownsperson({ person, details }: Assets) {
         // The robe is open at the hem, so its inside can be seen.
         side: isWoven ? THREE.DoubleSide : THREE.FrontSide,
       },
-      isWoven ? { detail: details.fabric, strength: 0.55, followsMesh: true } : {},
+      isWoven ? { detail: details.fabric, strength: 0.55, followsMesh: true, soak } : { soak },
     );
     o.castShadow = true;
     o.receiveShadow = true;
@@ -70,11 +75,13 @@ export function createTownsperson({ person, details }: Assets) {
   const seat = clip("seat");
   const air = clip("air");
   const land = clip("land");
+  const tread = clip("tread");
+  const swim = clip("swim");
   // Only the arms, laid over whatever the rest of her is doing.
   const carry = clip("carry", /^(clavicle|upperarm|lowerarm|hand|index|middle|ring|pinky|thumb)_/);
 
   // Each way of holding herself fades in and out on its own, so any can turn into any other.
-  type Way = "stand" | "crouch" | "lie" | "kneel" | "seat" | "air" | "land" | "push";
+  type Way = "stand" | "crouch" | "lie" | "kneel" | "seat" | "air" | "land" | "push" | "swim";
   const share: Record<Way, number> = {
     stand: 1,
     crouch: 0,
@@ -84,6 +91,7 @@ export function createTownsperson({ person, details }: Assets) {
     air: 0,
     land: 0,
     push: 0,
+    swim: 0,
   };
   const WAYS = Object.keys(share) as Way[];
   /** How briskly each comes in: feet leave the ground at once, lying down takes its time. */
@@ -96,6 +104,7 @@ export function createTownsperson({ person, details }: Assets) {
     air: 16,
     land: 18,
     push: 8,
+    swim: 6,
   };
   const spine = ["spine_01", "spine_02", "spine_03", "head"].map((n, i) => {
     const bone = person.scene.getObjectByName(n);
@@ -116,12 +125,14 @@ export function createTownsperson({ person, details }: Assets) {
     isSeated: false,
     grip: undefined,
     slope: 0,
+    pitch: 0,
   };
 
   let phase = 0;
   let sway = 0;
   let lean = 0;
   let slope = 0;
+  let pitch = 0;
   let shown = 0;
   let carrying = 0;
   let landing = 0;
@@ -144,12 +155,21 @@ export function createTownsperson({ person, details }: Assets) {
 
   return {
     root,
+    soak: soak.value,
     /** The point between her hands, in the world. */
     grip(out: THREE.Vector3) {
       const [left, right] = hands;
       if (!left || !right) return out;
       left.getWorldPosition(out);
       return out.add(right.getWorldPosition(other)).multiplyScalar(0.5);
+    },
+    /** Where her breath comes out. */
+    mouth(out: THREE.Vector3) {
+      const head = spine[3]?.bone;
+      if (!head) return out;
+      head.getWorldPosition(out);
+      out.y += 0.06;
+      return out.addScaledVector(root.getWorldDirection(other), 0.12);
     },
     update(state: PlayerState, dt: number, motion: Motion = UPRIGHT) {
       const speed = Math.hypot(state.vx, state.vz);
@@ -205,13 +225,18 @@ export function createTownsperson({ person, details }: Assets) {
       weigh(air, part("air"));
       weigh(land, part("land"));
       weigh(push, part("push"));
+      const gliding = Math.max(low, clamp01(Math.abs(pitch) * 3));
+      weigh(tread, part("swim") * (1 - gliding));
+      weigh(swim, part("swim") * gliding);
       carrying = damp(carrying, motion.grip === "carry" ? 1 : 0, 9, dt);
       // Weights are shared out by size, so a heavy one takes the arms over.
       weigh(carry, carrying < 0.01 ? 0 : (carrying / (1.02 - carrying)) * 1.2);
 
-      for (const c of [still.stand, still.crouch, still.lie, still.sit, seat, air])
+      for (const c of [still.stand, still.crouch, still.lie, still.sit, seat, air, tread])
         c.action.time = (c.action.time + dt) % c.length;
       for (const c of [walk, run, creep, crawl, push]) c.action.time = phase * c.length;
+      // Harder strokes rather than longer ones.
+      swim.action.time = (swim.action.time + dt * (0.6 + shown * 0.42)) % swim.length;
       carry.action.time = phase * moving * carry.length;
       land.action.time = Math.min(0.28 + (0.5 - landing) * 0.9, land.length - 0.02);
       if (isBent) for (const { bone, rest } of spine) bone.quaternion.copy(rest);
@@ -227,7 +252,9 @@ export function createTownsperson({ person, details }: Assets) {
       root.position.x = state.x;
       root.position.z = state.z;
       root.rotation.y = state.heading;
-      tilt.rotation.set(-slope, 0, sway);
+      pitch = damp(pitch, stance === "swim" ? motion.pitch : 0, 4, dt);
+      tilt.rotation.set(pitch - slope, 0, sway);
+      tilt.position.set(0, HIPS * (1 - Math.cos(pitch)), -HIPS * Math.sin(pitch));
       bend(lean * 0.5);
     },
   };

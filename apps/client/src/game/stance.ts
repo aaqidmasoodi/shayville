@@ -1,7 +1,7 @@
 import { RUN_SPEED, WALK_SPEED } from "./controller";
 
 /** How the player holds herself, and whether she is off the ground. Pure. */
-export type Stance = "stand" | "crouch" | "lie" | "sit";
+export type Stance = "stand" | "crouch" | "lie" | "sit" | "swim";
 
 export interface Body {
   stance: Stance;
@@ -12,11 +12,26 @@ export interface Body {
   isAloft: boolean;
   /** Speed of the last landing, for one step only. */
   impact: number;
+  /** Air left, 0 to 1; and whether she has to come up for more. */
+  breath: number;
+  isSpent: boolean;
 }
 
 /** Space each stance needs overhead. */
-export const HEADROOM: Record<Stance, number> = { stand: 1.75, crouch: 1.15, lie: 0.6, sit: 1.2 };
-export const EYE_HEIGHT: Record<Stance, number> = { stand: 1.45, crouch: 0.95, lie: 0.5, sit: 1 };
+export const HEADROOM: Record<Stance, number> = {
+  stand: 1.75,
+  crouch: 1.15,
+  lie: 0.6,
+  sit: 1.2,
+  swim: 1.5,
+};
+export const EYE_HEIGHT: Record<Stance, number> = {
+  stand: 1.45,
+  crouch: 0.95,
+  lie: 0.5,
+  sit: 1,
+  swim: 1.5,
+};
 const JUMP_RISE = 4.2;
 const JUMP_GRAVITY = 13.5;
 /** Dropping from flight, or off a cliff, shouldn't take all day. */
@@ -31,11 +46,14 @@ export const standing = (y: number): Body => ({
   gravity: FALL_GRAVITY,
   isAloft: false,
   impact: 0,
+  breath: 1,
+  isSpent: false,
 });
 
 /** Metres a second at a walk or a hurry. */
 export function paceOf(stance: Stance, isHurrying: boolean): number {
   if (stance === "sit") return 0;
+  if (stance === "swim") return isHurrying ? 2.1 : 1.15;
   if (stance === "lie") return isHurrying ? 0.75 : 0.42;
   if (stance === "crouch") return isHurrying ? 1.5 : 0.85;
   return isHurrying ? RUN_SPEED : WALK_SPEED;
@@ -51,7 +69,7 @@ export function wantedStance(now: Stance, key: StanceKey): Stance {
 
 /** Take a stance if there's room for it, or else the tallest one that fits on the way up. */
 export function changeStance(b: Body, to: Stance, hasRoom: (height: number) => boolean): Body {
-  if (b.isAloft || b.stance === to) return b;
+  if (b.isAloft || b.stance === to || b.stance === "swim") return b;
   if (HEADROOM[to] <= HEADROOM[b.stance] || hasRoom(HEADROOM[to])) return { ...b, stance: to };
   if (to === "stand" && b.stance === "lie" && hasRoom(HEADROOM.crouch))
     return { ...b, stance: "crouch" };
@@ -66,7 +84,8 @@ export const jump = (b: Body): Body =>
 /** One fixed step up, down or along the ground, `floor` being what's underfoot. */
 export function stepBody(b: Body, floor: number, dt: number): Body {
   if (!b.isAloft) {
-    if (b.y - floor <= STEP_DOWN) return { ...b, y: floor, impact: 0 };
+    const breath = Math.min(1, b.breath + dt / 4);
+    if (b.y - floor <= STEP_DOWN) return { ...b, y: floor, impact: 0, breath };
     return { ...b, isAloft: true, rise: 0, gravity: FALL_GRAVITY, impact: 0 };
   }
   const rise = b.rise - b.gravity * dt;
