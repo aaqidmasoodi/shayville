@@ -4,7 +4,8 @@ A browser-based multiplayer life sim set in Abbasid Baghdad, around 800 AD.
 You arrive with nothing and build a life in the city: trading, crafting, playing
 shatranj and nard with strangers, and getting noticed by Shay, the Lady of the Bazaar.
 
-> Early prototype. Right now it's a placeholder courtyard you can walk around in.
+> Early prototype. There's a courtyard to walk around in (`/`), generated worlds to walk
+> and fly through (`/world.html`), and a map of them (`/map.html`).
 > See [docs/vision.md](docs/vision.md) for where it's heading.
 
 ## Getting started
@@ -40,4 +41,4 @@ docs/            design notes
 
 ## License
 
-Code is [MIT](LICENSE). Art and audio assets may be licensed separately once they exist.
+Code is [MIT](LICENSE). Third-party art is CC0; sources are listed in [`apps/client/art/README.md`](apps/client/art/README.md).

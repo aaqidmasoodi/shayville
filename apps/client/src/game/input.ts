@@ -10,6 +10,9 @@ const BACK = ["KeyS", "ArrowDown"];
 const LEFT = ["KeyA", "ArrowLeft"];
 const RIGHT = ["KeyD", "ArrowRight"];
 
+const MOVE_KEYS = new Set([...FORWARD, ...BACK, ...LEFT, ...RIGHT]);
+export const isMoveKey = (code: string) => MOVE_KEYS.has(code);
+
 const anyHeld = (held: ReadonlySet<string>, codes: string[]) => codes.some((c) => held.has(c));
 
 /** Pure mapping from held keys to a normalised movement intent. */
@@ -23,6 +26,9 @@ export function moveIntentFromKeys(held: ReadonlySet<string>): MoveIntent {
   }
   return { x, z };
 }
+
+export const isRunning = (held: ReadonlySet<string>) =>
+  held.has("ShiftLeft") || held.has("ShiftRight");
 
 export function trackHeldKeys(target: Window): ReadonlySet<string> {
   const held = new Set<string>();

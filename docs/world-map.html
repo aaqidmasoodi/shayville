@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shayville world map</title>
+    <style>
+      :root {
+        --ink: #2b2118;
+        --sand: #e3c48f;
+        --land: #cfae78;
+        --river: #1f6f78;
+        --ochre: #c07a24;
+        --brick: #9c3f28;
+        --panel: #f3e4c4;
+        --soft: #6b543b;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 380px;
+        background: var(--river);
+        color: var(--ink);
+        font: 16px/1.5 Georgia, "Times New Roman", serif;
+      }
+      main { padding: 20px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+      svg { width: 100%; height: auto; display: block; background: var(--sand); border: 3px solid var(--ink); }
+      fieldset { border: 0; margin: 0; padding: 0; }
+      .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      button {
+        font: inherit;
+        color: var(--ink);
+        background: var(--panel);
+        border: 2px solid var(--ink);
+        padding: 6px 12px;
+        cursor: pointer;
+      }
+      button[aria-pressed="true"] { background: var(--ochre); color: #fff; }
+      #views { margin-left: auto; }
+      #timeNote { color: #f7ecd6; margin: 0; max-width: 75ch; min-height: 3em; }
+      aside { background: var(--panel); padding: 24px; overflow: auto; }
+      h1 { font-size: 26px; line-height: 1.2; margin: 0 0 6px; text-wrap: balance; }
+      h2 { font-size: 23px; line-height: 1.2; margin: 0; }
+      h3 { font-size: 16px; margin: 16px 0 2px; color: var(--brick); }
+      p { margin: 0 0 8px; }
+      .ar { font-size: 22px; color: var(--river); margin: 0 0 6px; }
+      #info { border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink); padding: 16px 0; margin: 16px 0; }
+      ol { margin: 6px 0 0; padding: 0; list-style: none; }
+      ol button { display: block; width: 100%; text-align: left; border-width: 0 0 1px; padding: 7px 4px; background: none; }
+      ol button[aria-pressed="true"] { background: var(--ochre); }
+      .place { cursor: pointer; }
+      .place text, .label { paint-order: stroke; stroke: var(--sand); stroke-width: 7px; stroke-linejoin: round; }
+      .place text { font-size: 25px; font-weight: bold; fill: var(--ink); text-anchor: middle; }
+      .place .sub { font-size: 21px; font-weight: normal; fill: var(--river); }
+      .place .num { font-size: 24px; fill: #fff; stroke: none; }
+      .place .dot { fill: var(--brick); stroke: var(--ink); stroke-width: 4; }
+      .place:hover .dot, .place.on .dot { fill: var(--ochre); }
+      .label { font-size: 22px; font-style: italic; fill: var(--soft); text-anchor: middle; }
+      .label.water { fill: #12505a; }
+      button:focus-visible, .place:focus-visible .dot { outline: 3px solid #fff; outline-offset: 2px; }
+      #tint { pointer-events: none; mix-blend-mode: multiply; transition: fill 0.6s; }
+      #below { display: none; }
+      .under #below { display: block; }
+      .under #above { opacity: 0.22; }
+      #city { display: none; }
+      .city #city { display: block; }
+      .city #above { display: none; }
+      .under svg { background: #b8935f; }
+      @media (max-width: 1000px) { body { grid-template-columns: 1fr; } }
+      @media (prefers-reduced-motion: reduce) { #tint { transition: none; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="bar">
+        <fieldset id="times" class="bar" aria-label="Time of day"></fieldset>
+        <fieldset id="views" class="bar" aria-label="Map view"></fieldset>
+      </div>
+      <svg viewBox="0 0 1600 1000">
+        <title>Map of Baghdad and the lands around it, north at the top</title>
+        <g id="above">
+          <path d="M260 -20C290 130 400 280 480 420S600 640 780 770 1060 900 1200 960L1230 1020H1330L1290 880C1230 800 1120 720 1030 600S880 350 820 190L770 -20Z" fill="#b9b673" />
+          <g id="dunes" fill="none" stroke="#b98f52" stroke-width="4"></g>
+          <g id="peaks" fill="#9c6b43" stroke="#2b2118" stroke-width="3"></g>
+          <path d="M1230 1020C1290 930 1420 985 1620 900V1020Z" fill="#1f6f78" stroke="#2b2118" stroke-width="3" />
+          <g fill="none" stroke-linecap="round">
+            <g stroke="#2b2118">
+              <path id="tigris" d="M770 -20C790 130 850 260 878 400S1000 610 1090 720 1200 880 1250 1000" stroke-width="36" />
+              <path id="euphrates" d="M260 -20C290 130 400 280 480 420S600 640 780 770 1060 890 1225 950" stroke-width="30" />
+              <path d="M480 420C600 405 760 440 880 420" stroke-width="15" />
+            </g>
+            <g stroke="#1f6f78">
+              <path d="M770 -20C790 130 850 260 878 400S1000 610 1090 720 1200 880 1250 1000" stroke-width="29" />
+              <path d="M260 -20C290 130 400 280 480 420S600 640 780 770 1060 890 1225 950" stroke-width="23" />
+              <path d="M480 420C600 405 760 440 880 420" stroke-width="9" />
+            </g>
+            <g stroke="#9c3f28" stroke-width="5" stroke-dasharray="2 15">
+              <path d="M770 480C690 560 560 690 440 720S200 860 60 990" />
+              <path d="M440 720C370 640 300 600 215 560" />
+              <path d="M960 350C1120 330 1230 300 1370 260" />
+              <path d="M960 370C1040 440 1060 520 1085 580" />
+            </g>
+          </g>
+          <g id="reeds" stroke="#4e6b33" stroke-width="5" stroke-linecap="round"></g>
+          <g id="palms" fill="#4e6b33" stroke="#2b2118" stroke-width="2"></g>
+          <circle cx="762" cy="322" r="68" fill="#f0dcb2" stroke="#2b2118" stroke-width="5" />
+          <circle cx="762" cy="322" r="54" fill="none" stroke="#9c3f28" stroke-width="7" stroke-dasharray="66 18.8" />
+          <text class="label" x="200" y="440">The western desert</text>
+          <text class="label" x="125" y="900">To Makkah</text>
+          <text class="label" x="1440" y="975" style="stroke: none; fill: #f3e4c4">The Gulf</text>
+          <text class="label water" x="700" y="70">Tigris دجلة</text>
+          <text class="label water" x="400" y="130">Euphrates الفرات</text>
+          <text class="label" x="1400" y="470">The eastern mountains</text>
+        </g>
+        <g id="city">
+          <rect width="1600" height="1000" fill="#c9b06f" />
+          <g fill="none" stroke="#2b2118"><path d="M1010 -20C1040 160 930 330 925 500S1010 800 1160 1020" stroke-width="108" /><path d="M-20 560C120 720 340 735 560 735S820 720 950 690" stroke-width="30" /><path d="M-20 160C120 150 300 110 480 120S820 150 1010 90" stroke-width="22" /></g>
+          <g fill="none" stroke="#1f6f78"><path d="M1010 -20C1040 160 930 330 925 500S1010 800 1160 1020" stroke-width="100" /><path d="M-20 560C120 720 340 735 560 735S820 720 950 690" stroke-width="23" /><path d="M-20 160C120 150 300 110 480 120S820 150 1010 90" stroke-width="15" /></g>
+          <g id="houses" fill="#e6cb98" stroke="#2b2118" stroke-width="2"></g>
+          <circle cx="540" cy="420" r="246" fill="#1f6f78" stroke="#2b2118" stroke-width="4" />
+          <circle cx="540" cy="420" r="228" fill="#dfbd83" stroke="#2b2118" stroke-width="4" />
+          <circle cx="540" cy="420" r="212" fill="#e8cc98" stroke="#9c3f28" stroke-width="14" />
+          <g fill="none" stroke="#a97842" stroke-width="20"><circle cx="540" cy="420" r="182" stroke-dasharray="15 6" /><circle cx="540" cy="420" r="150" stroke-dasharray="13 6" /></g>
+          <circle cx="540" cy="420" r="122" fill="#f3e4c4" stroke="#2b2118" stroke-width="3" />
+          <path d="M626 506L725 605" stroke="#f3e4c4" stroke-width="24" /><rect x="677" y="557" width="38" height="38" fill="#9c3f28" stroke="#2b2118" stroke-width="4" transform="rotate(45 696 576)" />
+          <path d="M454 506L355 605" stroke="#f3e4c4" stroke-width="24" /><rect x="365" y="557" width="38" height="38" fill="#9c3f28" stroke="#2b2118" stroke-width="4" transform="rotate(45 384 576)" />
+          <path d="M454 334L355 235" stroke="#f3e4c4" stroke-width="24" /><rect x="365" y="245" width="38" height="38" fill="#9c3f28" stroke="#2b2118" stroke-width="4" transform="rotate(45 384 264)" />
+          <path d="M626 334L725 235" stroke="#f3e4c4" stroke-width="24" /><rect x="677" y="245" width="38" height="38" fill="#9c3f28" stroke="#2b2118" stroke-width="4" transform="rotate(45 696 264)" />
+          <text class="label" x="300" y="205">Syria Gate</text>
+          <text class="label" x="300" y="655">Kufa Gate</text>
+          <text class="label" x="785" y="655">Basra Gate</text>
+          <g stroke="#f3e4c4" stroke-width="13" fill="none"><path d="M725 235C790 215 850 222 925 235" /><path d="M1040 245C1130 265 1250 300 1420 320" /><path d="M355 605C330 660 260 780 120 1000" /><path d="M725 605C700 680 650 770 585 840" /></g>
+          <path d="M918 236L1046 246" stroke="#2b2118" stroke-width="34" /><path d="M918 236L1046 246" stroke="#b98546" stroke-width="25" stroke-dasharray="13 5" />
+          <ellipse cx="1420" cy="335" rx="120" ry="58" fill="#dfbd83" stroke="#2b2118" stroke-width="4" />
+          <text class="label water" x="1015" y="785" style="stroke:none;fill:#f3e4c4">Tigris</text><text class="label" x="150" y="705">Isa Canal</text><text class="label" x="300" y="70">Al-Harbiyya, the soldiers' quarter</text>
+          </g>
+        <g id="below" fill="none">
+          <g stroke="#2b2118" stroke-width="20" stroke-linecap="round">
+            <path d="M762 322C740 390 750 440 780 500" />
+            <path d="M790 500C880 560 980 560 1085 600" />
+            <path d="M790 500C780 570 720 600 690 640" />
+            <path d="M1085 600C1180 480 1290 400 1370 270" />
+            <path d="M690 640C780 720 960 700 1085 600" />
+          </g>
+          <g stroke="#e0a03c" stroke-width="5" stroke-dasharray="14 10">
+            <path d="M762 322C740 390 750 440 780 500" />
+            <path d="M790 500C880 560 980 560 1085 600" />
+            <path d="M790 500C780 570 720 600 690 640" />
+            <path d="M1085 600C1180 480 1290 400 1370 270" />
+            <path d="M690 640C780 720 960 700 1085 600" />
+          </g>
+        </g>
+        <rect id="tint" width="1600" height="1000" fill="#fff" />
+        <g id="places"></g>
+      </svg>
+      <p id="timeNote" aria-live="polite"></p>
+    </main>
+    <aside>
+      <h1 id="title">The world of Shayville</h1>
+      <p id="intro"></p>
+      <section id="info" aria-live="polite"></section>
+      <h3 id="listTitle">Story order</h3>
+      <ol id="list"></ol>
+    </aside>
+    <script>
+      const PLACES = [
+        { n: 1, name: "Al-Karkh", ar: "الكرخ", x: 780, y: 500, dy: 1,
+          role: "The bazaar, where everyone begins",
+          play: "Meet people, play shatranj, take deliveries, open your first stall. This is the courtyard we have already built.",
+          story: "You arrive with nothing. Shay gives you your first job, and a parcel that turns out to hold a broken seal.",
+          opens: "Your first trade and a place to live",
+          real: "The great market district south of the Round City." },
+        { n: 2, name: "The Round City", ar: "مدينة السلام", x: 762, y: 322, dy: -1, gap: 52, tx: 655,
+          role: "Court, scholars and secrets",
+          play: "Study in the library to learn crafts and recipes. Riddles, poetry and contests of wit.",
+          story: "A scholar recognises the seal. The builders of the city left seven, and together they show what lies beneath it.",
+          opens: "Recipes and crafts",
+          real: "Built as a perfect circle by Caliph al-Mansur, with four gates." },
+        { n: 3, name: "Rusafa and the Maydan", ar: "الرصافة", x: 985, y: 345, dy: -1, tx: 1040,
+          role: "Archery, horses and racing",
+          play: "Archery contests, sparring, wrestling, horse and camel races. Learn to ride.",
+          story: "The champion of the Maydan holds a seal and will only give it to someone who earns it.",
+          opens: "Donkey, then horse",
+          real: "The quarter across the river, reached by a bridge of boats." },
+        { n: 4, name: "Al-Mada'in", ar: "المدائن", x: 1085, y: 590, dy: 1, tx: 1165, deep: true,
+          role: "The ruined palace",
+          play: "Explore the fallen palace and the first tunnels, with lamps, traps and puzzles.",
+          story: "Under the giant arch is a door that takes two people to open.",
+          opens: "Going underground",
+          real: "Ctesiphon, the old Persian capital. Its great brick arch still stands." },
+        { n: 5, name: "The Desert Camp", ar: "البادية", x: 215, y: 560, dy: 1,
+          role: "Caravans, camels and real danger",
+          play: "Guide or guard caravans, trade across the sands. Real combat is allowed out here.",
+          story: "A Bedouin guide knows where a caravan and its seal were lost to the sand.",
+          opens: "Camels and long journeys",
+          real: "Caravan and pilgrim roads crossed the desert from Kufa to Arabia." },
+        { n: 6, name: "Babil", ar: "بابل", x: 705, y: 630, dy: 1, tx: 745, deep: true,
+          role: "The oldest ruins",
+          play: "Dig for relics, map buried streets, and go deeper than at al-Mada'in.",
+          story: "The builders of Baghdad took bricks from old cities. One brick here carries the next seal.",
+          opens: "Digging and relic collecting",
+          real: "Babylon, already an ancient ruin by this time." },
+        { n: 7, name: "The Marshes and Basra", ar: "البصرة", x: 1330, y: 870, dy: -1, tx: 1390,
+          role: "Reed boats and the sea",
+          play: "Fish, race boats, live on reed islands, and load ships with goods from India and China.",
+          story: "A sailor swears their seal was stolen by a jinn. Probably not true.",
+          opens: "Boats and sea trade",
+          real: "Basra was the great port, and the marsh people built with reeds." },
+        { n: 8, name: "The Mountain Caves", ar: "الجبال", x: 1370, y: 255, dy: 1, deep: true,
+          role: "Cold peaks, mines and caves",
+          play: "Mine ore, hunt, climb, and forge better tools and blades.",
+          story: "The last seal was carried as far from Baghdad as the builders dared.",
+          opens: "Mining and fine metalwork",
+          real: "The Jibal, the mountain country east of Iraq." },
+        { n: 9, name: "The City Beneath", ar: "المدينة السفلى", x: 762, y: 322, dy: -1, deep: true, hidden: true,
+          role: "Where the seals lead",
+          play: "The deepest place in the world. You need friends with different skills to get through.",
+          story: "With seven seals the circle is whole, and the second city opens under the first.",
+          opens: "New places to explore, season after season",
+          real: "Invented. Only the Round City above it is real." },
+      ];
+      // Positions follow historians' reconstructions and are approximate.
+      const CITY = [
+        { n: 1, name: "The Karkh markets", ar: "أسواق الكرخ", x: 575, y: 850, dy: 1,
+          role: "Every trade has its own street",
+          play: "Start here. Shops, stalls and workshops you can own. The courtyard we built is one small corner of it.",
+          real: "Al-Mansur moved the markets out here, south of the walls." },
+        { n: 2, name: "The Green Dome", ar: "القبة الخضراء", x: 540, y: 372, dy: -1,
+          role: "The palace at the centre of the circle",
+          play: "See it from almost anywhere, so you never get lost. Big announcements and story moments happen in front of it.",
+          real: "The Golden Gate Palace. Its dome stood nearly 50 m high and fell in 941." },
+        { n: 3, name: "The Great Mosque", ar: "جامع المنصور", x: 592, y: 428, dy: 1, tx: 562,
+          role: "The calm heart of the city",
+          play: "A quiet place to visit. The adhan is heard from here. No fighting, trading or quests inside.",
+          real: "Al-Mansur's mosque, built right against the palace." },
+        { n: 4, name: "The Khurasan Gate", ar: "باب خراسان", x: 696, y: 264, dy: -1, tx: 690,
+          role: "One of four great gates",
+          play: "Where travellers and news arrive. Climb up for the best view of the city.",
+          real: "Four gates faced Khurasan, Basra, Kufa and Syria, each with a domed hall above." },
+        { n: 5, name: "Al-Khuld Palace", ar: "قصر الخلد", x: 845, y: 330, dy: 1, tx: 830,
+          role: "The caliph's riverside home",
+          play: "Gardens and evening gatherings. You get in through reputation, not money.",
+          real: "The Palace of Eternity on the Tigris, where Harun al-Rashid lived when in Baghdad." },
+        { n: 6, name: "The Bridge of Boats", ar: "جسر بغداد", x: 982, y: 241, dy: 1, tx: 1000,
+          role: "The busiest crossing in the city",
+          play: "Cross on foot or by donkey. Boat taxis and river races start beside it.",
+          real: "Planks laid over a row of moored boats. It could be opened." },
+        { n: 7, name: "Rusafa", ar: "الرصافة", x: 1200, y: 285, dy: -1,
+          role: "The grand east bank",
+          play: "Wide streets, gardens, a mosque and larger houses to save up for.",
+          real: "Built for the prince al-Mahdi, with its own palace and mosque." },
+        { n: 8, name: "The Maydan", ar: "الميدان", x: 1420, y: 335, dy: 1, gap: 34,
+          role: "Archery, polo and racing",
+          play: "The main contest ground. Crowds gather here at Asr.",
+          real: "The court loved polo, archery and horse racing. This exact spot is our choice." },
+        { n: 9, name: "The House of Wisdom", ar: "بيت الحكمة", x: 482, y: 428, dy: 1, gap: 56, tx: 540,
+          role: "Books, maps and inventions",
+          play: "Learn recipes and crafts, solve riddles, and translate old texts that lead to the ruins.",
+          real: "It began as a palace library. Historians still argue about where and how large it was." },
+        { n: 10, name: "The Paper Sellers", ar: "سوق الوراقين", x: 865, y: 850, dy: 1,
+          role: "Books, gossip and news",
+          play: "Buy books and maps, copy texts for pay, and read the city's notices.",
+          real: "Paper making had just reached Baghdad, and its book market became famous." },
+        { n: 11, name: "The Barmakid Palace", ar: "قصر البرامكة", x: 1290, y: 620, dy: 1,
+          role: "Wealth, parties and politics",
+          play: "Poetry nights and secret jobs from the richest family in the city.",
+          real: "The caliph's powerful ministers, until he suddenly brought them down in 803." },
+        { n: 12, name: "Tomb of Abu Hanifa", ar: "قبر أبي حنيفة", x: 1200, y: 90, dy: 1,
+          role: "A place of respect",
+          play: "A quiet place to visit on the city's edge. No quests or fighting.",
+          real: "The great scholar died in 767. The mosque in Baghdad today grew up around his grave." },
+        { n: 13, name: "The Hospital", ar: "البيمارستان", x: 300, y: 850, dy: 1,
+          role: "Healers and medicine",
+          play: "Recover after a fight, and learn to gather herbs and mix medicine.",
+          real: "Harun al-Rashid founded one of the first hospitals here." },
+      ];
+      const VIEWS = {
+        world: { label: "The world", title: "The world of Shayville", list: "Story order",
+          intro: "A plan for where the game can grow, around 800 AD. Distances are squeezed so places stay close together.",
+          has: (p) => PLACES.includes(p) && !p.hidden },
+        city: { label: "Baghdad", title: "Baghdad around 800 AD", list: "Landmarks",
+          intro: "Almost all of this has vanished. The real city was huge, so ours will be a smaller version with the same shape.",
+          has: (p) => CITY.includes(p) },
+        under: { label: "Underground", title: "Beneath the world", list: "Ways down",
+          intro: "Tunnels join the oldest places. The seals lead to the city under the Round City.",
+          has: (p) => PLACES.includes(p) && (p.deep || p.n === 1) },
+      };
+      const TIMES = [
+        { name: "Fajr", ar: "الفجر", tint: "#b9b4d8", note: "Dawn. Cool blue light and empty streets. Fishermen set out, bakers light their ovens and caravans gather." },
+        { name: "Dhuhr", ar: "الظهر", tint: "#ffffff", note: "Midday. Harsh sun and short shadows. People move into the shade and the shatranj house fills up." },
+        { name: "Asr", ar: "العصر", tint: "#ffe2a8", note: "Afternoon. Long golden light. The bazaar is at its busiest, with contests on the Maydan." },
+        { name: "Maghrib", ar: "المغرب", tint: "#f2a679", note: "Sunset. Lamps are lit, families eat and the river turns copper. Stalls begin to close." },
+        { name: "Isha", ar: "العشاء", tint: "#6d78ad", note: "Night. Lamplight, storytellers and stars. The desert is dangerous and the ruins are at their strangest." },
+      ];
+      const $ = (id) => document.getElementById(id);
+      const button = (text, onClick) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = text;
+        b.addEventListener("click", onClick);
+        return b;
+      };
+      const ALL = [...PLACES, ...CITY];
+
+      function select(p) {
+        const part = (title, text) => (text ? `<h3>${title}</h3><p>${text}</p>` : "");
+        $("info").innerHTML = `<h2>${p.n}. ${p.name}</h2><p class="ar" lang="ar" dir="rtl" style="text-align:left">${p.ar}</p>
+          <p><strong>${p.role}</strong></p>${part("What you do", p.play)}${part("The story here", p.story)}
+          ${part("What it opens", p.opens)}${part("In real history", p.real)}`;
+        for (const q of ALL) {
+          q.node.classList.toggle("on", q === p);
+          q.row.setAttribute("aria-pressed", String(q === p));
+        }
+      }
+      function setView(name) {
+        const view = VIEWS[name];
+        document.body.className = name;
+        $("title").textContent = view.title;
+        $("intro").textContent = view.intro;
+        $("listTitle").textContent = view.list;
+        for (const [key, v] of Object.entries(VIEWS)) v.node.setAttribute("aria-pressed", String(key === name));
+        for (const p of ALL) {
+          p.node.style.display = view.has(p) ? "" : "none";
+          p.row.parentNode.style.display = view.has(p) ? "" : "none";
+        }
+        select(name === "under" ? PLACES[8] : ALL.find(view.has));
+      }
+      for (const p of ALL) {
+        const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+        g.setAttribute("class", "place");
+        g.setAttribute("tabindex", "0");
+        g.setAttribute("role", "button");
+        g.setAttribute("aria-label", p.name);
+        const gap = p.gap ?? 0;
+        const tx = p.tx ?? p.x;
+        const y1 = p.dy > 0 ? p.y + 52 + gap : p.y - 58 - gap;
+        g.innerHTML = `<circle class="dot" cx="${p.x}" cy="${p.y}" r="24"/><text class="num" x="${p.x}" y="${p.y + 8}">${p.n}</text>
+          <text x="${tx}" y="${y1}">${p.name}</text><text class="sub" x="${tx}" y="${y1 + 27}">${p.ar}</text>`;
+        g.addEventListener("click", () => select(p));
+        g.addEventListener("keydown", (e) => {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          e.preventDefault();
+          select(p);
+        });
+        p.node = g;
+        $("places").append(g);
+        p.row = button(`${p.n}. ${p.name}`, () => select(p));
+        const li = document.createElement("li");
+        li.append(p.row);
+        $("list").append(li);
+      }
+      for (const t of TIMES) {
+        t.node = button(`${t.name} ${t.ar}`, () => setTime(t));
+        $("times").append(t.node);
+      }
+      function setTime(t) {
+        $("tint").setAttribute("fill", t.tint);
+        $("timeNote").textContent = t.note;
+        for (const q of TIMES) q.node.setAttribute("aria-pressed", String(q === t));
+      }
+      for (const [key, v] of Object.entries(VIEWS)) {
+        v.node = button(v.label, () => setView(key));
+        $("views").append(v.node);
+      }
+
+      // Landscape marks, placed by hand-picked grids so the map never changes between visits.
+      let dunes = "";
+      for (let r = 0; r < 12; r++) {
+        const edge = [150, 180, 220, 270, 330, 350, 390, 420, 380, 430, 540, 600][r];
+        for (let x = 30 + (r % 2) * 55; x < edge; x += 110) dunes += `<path d="M${x} ${210 + r * 66}q22 -22 44 0"/>`;
+      }
+      $("dunes").innerHTML = dunes;
+      let peaks = "";
+      for (let r = 0; r < 5; r++)
+        for (let x = 1270 + r * 12 + (r % 2) * 40; x < 1620; x += 84) {
+          const y = 120 + r * 78;
+          if (Math.hypot(x + 35 - 1370, y - 285) < 95) continue;
+          peaks += `<path d="M${x} ${y}L${x + 36} ${y - 62}L${x + 74} ${y}Z"/><path d="M${x + 25} ${y - 43}L${x + 36} ${y - 62}L${x + 48} ${y - 42}Z" fill="#f3e4c4"/>`;
+        }
+      $("peaks").innerHTML = peaks;
+      let reeds = "";
+      for (const [x, y] of [[1130, 850], [1160, 875], [1120, 895], [1085, 860], [1180, 835], [1270, 900], [1290, 935], [1150, 985], [1185, 1000]])
+        reeds += `<path d="M${x} ${y}v-26M${x + 9} ${y}l5 -22M${x - 9} ${y}l-5 -22"/>`;
+      $("reeds").innerHTML = reeds;
+      let palms = "";
+      for (const [x, y] of [[620, 330], [590, 480], [640, 520], [560, 350], [820, 620], [880, 660], [860, 730], [110, 560], [285, 510], [315, 560], [480, 250], [640, 150], [1000, 470]])
+        palms += `<path d="M${x - 3} ${y}v24h6v-24z" fill="#6b3c20"/><path d="M${x} ${y + 4}q-22 -22 -26 4q14 -8 26 -4q-6 -26 0 -26q6 0 0 26q12 -4 26 4q-4 -26 -26 -4z"/>`;
+      $("palms").innerHTML = palms;
+
+      setTime(TIMES[2]);
+
+      // City blocks, kept clear of water, roads, walls and markers.
+      let houses = "";
+      const water = (x, y) => Math.abs(x - (y < 500 ? 1015 - 90 * (y / 500) ** 1.2 : 925 + 235 * ((y - 500) / 520) ** 1.5)) < 92;
+      for (let gy = 24; gy < 990; gy += 38)
+        for (let gx = 24; gx < 1590; gx += 46) {
+          const h = Math.abs(Math.sin(gx * 12.9 + gy * 78.2) * 43758.5) % 1;
+          const x = gx + (h - 0.5) * 12;
+          const edge = Math.hypot((x - 800) / 800, (gy - 480) / 520);
+          if (h < edge * 0.42 || water(x, gy) || Math.hypot(x - 540, gy - 420) < 285) continue;
+          if (Math.abs(gy - 735) < 48 && x < 960 && x > 250) continue;
+          if (x < 1010 && Math.abs(gy - 128) < 46) continue;
+          if (x < 260 && Math.abs(gy - 585 - x * 0.6) < 70) continue;
+          if (Math.hypot((x - 1420) / 160, (gy - 350) / 115) < 1) continue;
+          if (x > 1040 && Math.abs(gy - (245 + (x - 1040) * 0.2)) < 30) continue;
+          if (CITY.some((p) => Math.abs(x - (p.tx ?? p.x)) < 125 && gy > p.y - (p.dy > 0 ? 45 : 110) && gy < p.y + (p.dy > 0 ? 95 : 40))) continue;
+          if ([[300, 198], [300, 648], [785, 648], [150, 698], [300, 63]].some(([a, b]) => Math.abs(x - a) < (b === 63 ? 190 : 85) && Math.abs(gy - b) < 34)) continue;
+          if (gy > 600 && Math.abs(x - (355 - (gy - 605) * 0.6)) < 32) continue;
+          houses += `<rect x="${x - 15}" y="${gy - 11}" width="${24 + h * 10}" height="${18 + h * 8}"/>`;
+        }
+      $("houses").innerHTML = houses;
+      setView("world");
+    </script>
+  </body>
+</html>
